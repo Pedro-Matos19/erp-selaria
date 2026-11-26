@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from contextlib import contextmanager
 from typing import Any, Iterable, Optional
 
@@ -12,21 +13,34 @@ import streamlit as st
 
 
 def _database_url() -> str:
+    url: Optional[str] = None
     try:
-        url = st.secrets.get("DATABASE_URL")
-        if url:
-            return str(url)
+        raw = st.secrets.get("DATABASE_URL")
+        if raw:
+            url = str(raw)
     except Exception:
         pass
-    raise RuntimeError(
-        "DATABASE_URL não configurada. Defina em .streamlit/secrets.toml "
-        "ou nos Secrets do Streamlit Cloud."
-    )
+
+    if not url:
+        url = os.environ.get("DATABASE_URL")
+
+    if not url:
+        raise RuntimeError(
+            "DATABASE_URL não configurada. Defina em .streamlit/secrets.toml, "
+            "nos Secrets do Streamlit Cloud, ou na variável de ambiente DATABASE_URL."
+        )
+
+    # Supabase exige SSL; URIs copiadas do painel às vezes omitem sslmode.
+    if "sslmode=" not in url.lower():
+        sep = "&" if "?" in url else "?"
+        url = f"{url}{sep}sslmode=require"
+
+    return url
 
 
 @contextmanager
 def get_connection():
-    conn = psycopg2.connect(_database_url())
+    conn = psycopg2.connect(_database_url(), connect_timeout=10)
     try:
         yield conn
         conn.commit()

@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import streamlit as st
 
+from modules import ui_shell
 from modules.auth_utils import current_email
 from services import cadastro, estoque
 
 
 def render() -> None:
-    st.header("Estoque")
-    st.caption("Saldos, histórico de movimentações e ajustes de inventário")
+    ui_shell.page_header(
+        "Estoque",
+        "Saldos, histórico imutável e ajustes manuais de inventário.",
+    )
 
     tab_saldo, tab_hist, tab_ajuste = st.tabs(["Saldos", "Histórico", "Ajuste manual"])
 

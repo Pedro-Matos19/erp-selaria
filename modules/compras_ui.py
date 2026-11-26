@@ -6,13 +6,16 @@ from datetime import date
 
 import streamlit as st
 
+from modules import ui_shell
 from modules.auth_utils import current_email
 from services import cadastro, compras
 
 
 def render() -> None:
-    st.header("Compras")
-    st.caption("Aquisição de produtos e insumos — integra estoque e financeiro")
+    ui_shell.page_header(
+        "Compras",
+        "Aquisições → entrada de estoque e contas a pagar na confirmação.",
+    )
 
     tab_nova, tab_lista = st.tabs(["Nova compra", "Listagem"])
 
@@ -49,7 +52,11 @@ def _nova() -> None:
     pid = prod_map[prod]
     qty = c2.number_input("Qtd", min_value=0.001, value=1.0, step=1.0, key="cp_qty")
     preco = c3.number_input(
-        "Preço unit.", min_value=0.0, value=prod_preco.get(pid, 0.0), step=0.01, key="cp_preco"
+        "Preço unit.",
+        min_value=0.0,
+        value=prod_preco.get(pid, 0.0),
+        step=0.01,
+        key=f"cp_preco_{pid}",
     )
     if c4.button("Adicionar item"):
         st.session_state.compra_itens.append(
@@ -84,12 +91,20 @@ def _nova() -> None:
 
 
 def _lista() -> None:
-    df = compras.listar_compras()
+    filtro = st.selectbox(
+        "Status",
+        ["todos", "rascunho", "confirmada", "cancelada"],
+        key="cp_status_f",
+    )
+    df = compras.listar_compras(None if filtro == "todos" else filtro)
     st.dataframe(df, use_container_width=True, hide_index=True)
 
-    rascunhos = df[df["status"] == "rascunho"] if not df.empty else df
+    rascunhos = compras.listar_compras("rascunho")
     if rascunhos.empty:
-        st.caption("Nenhuma compra em rascunho para confirmar.")
+        ui_shell.empty_state(
+            "Nenhuma compra em rascunho",
+            "Crie uma compra na aba Nova compra e confirme aqui.",
+        )
         return
 
     opcoes = {

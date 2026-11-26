@@ -9,16 +9,39 @@ from db.connection import get_connection, query_df
 from services.estoque import registrar_movimentacao
 
 
-def listar_vendas():
-    return query_df(
-        """
+def listar_vendas(status: str | None = None):
+    sql = """
         SELECT v.id, v.numero, v.status, v.data_venda, v.valor_total,
                c.nome AS cliente, v.observacoes, v.created_at
         FROM vendas v
         JOIN clientes c ON c.id = v.cliente_id
-        ORDER BY v.data_venda DESC, v.created_at DESC
-        """
-    )
+        WHERE 1=1
+    """
+    params: list = []
+    if status:
+        sql += " AND v.status = %s"
+        params.append(status)
+    sql += " ORDER BY v.data_venda DESC, v.created_at DESC"
+    return query_df(sql, params or None)
+
+
+def _assert_cliente_ativo(cur, cliente_id: str) -> None:
+    cur.execute("SELECT ativo FROM clientes WHERE id = %s", (cliente_id,))
+    row = cur.fetchone()
+    if not row:
+        raise ValueError("Cliente não encontrado")
+    if not row[0]:
+        raise ValueError("Cliente inativo")
+
+
+def _assert_produtos_ativos(cur, produto_ids: list) -> None:
+    for produto_id in produto_ids:
+        cur.execute("SELECT ativo, nome FROM produtos WHERE id = %s", (produto_id,))
+        row = cur.fetchone()
+        if not row:
+            raise ValueError("Produto não encontrado")
+        if not row[0]:
+            raise ValueError(f"Produto inativo: {row[1]}")
 
 
 def itens_venda(venda_id: str):
@@ -35,15 +58,18 @@ def itens_venda(venda_id: str):
 
 
 def _proximo_numero(cur) -> str:
+    ano = date.today().year
+    prefixo = f"VD-{ano}-"
     cur.execute(
         """
         SELECT COALESCE(MAX(CAST(SUBSTRING(numero FROM 9) AS INTEGER)), 0) + 1
         FROM vendas
-        WHERE numero LIKE 'VD-%'
-        """
+        WHERE numero LIKE %s
+        """,
+        (prefixo + "%",),
     )
     n = cur.fetchone()[0]
-    return f"VD-{date.today().year}-{n:03d}"
+    return f"{prefixo}{n:03d}"
 
 
 def criar_venda(
@@ -57,12 +83,25 @@ def criar_venda(
         raise ValueError("Informe ao menos um item")
     data_venda = data_venda or date.today()
 
+    normalizados: list[tuple[Any, float, float]] = []
+    total = 0.0
+    for it in itens:
+        qty = float(it["quantidade"])
+        preco = float(it["preco_unitario"])
+        if qty <= 0:
+            raise ValueError("Quantidade inválida")
+        if preco < 0:
+            raise ValueError("Preço unitário inválido")
+        if not it.get("produto_id"):
+            raise ValueError("Produto obrigatório em cada item")
+        normalizados.append((it["produto_id"], qty, preco))
+        total += qty * preco
+
     with get_connection() as conn:
         with conn.cursor() as cur:
+            _assert_cliente_ativo(cur, cliente_id)
+            _assert_produtos_ativos(cur, [p for p, _, _ in normalizados])
             numero = _proximo_numero(cur)
-            total = 0.0
-            for it in itens:
-                total += float(it["quantidade"]) * float(it["preco_unitario"])
 
             cur.execute(
                 """
@@ -78,18 +117,14 @@ def criar_venda(
             )
             venda_id, numero = cur.fetchone()
 
-            for it in itens:
-                qty = float(it["quantidade"])
-                preco = float(it["preco_unitario"])
-                if qty <= 0:
-                    raise ValueError("Quantidade inválida")
+            for produto_id, qty, preco in normalizados:
                 cur.execute(
                     """
                     INSERT INTO venda_itens
                         (venda_id, produto_id, quantidade, preco_unitario, subtotal)
                     VALUES (%s, %s, %s, %s, %s)
                     """,
-                    (venda_id, it["produto_id"], qty, preco, qty * preco),
+                    (venda_id, produto_id, qty, preco, qty * preco),
                 )
 
             return {"id": str(venda_id), "numero": numero, "valor_total": total}
@@ -117,6 +152,9 @@ def confirmar_venda(venda_id: str, usuario_email: str = "", dias_vencimento: int
             itens = cur.fetchall()
             if not itens:
                 raise ValueError("Venda sem itens")
+
+            _assert_cliente_ativo(cur, str(cliente_id))
+            _assert_produtos_ativos(cur, [p for p, _ in itens])
 
             for produto_id, qty in itens:
                 registrar_movimentacao(

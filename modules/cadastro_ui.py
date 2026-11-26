@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import streamlit as st
 
+from modules import ui_shell
 from services import cadastro
 
 
 def render() -> None:
-    st.header("Cadastro")
-    st.caption("Clientes, fornecedores e produtos da Selaria Horizonte")
+    ui_shell.page_header(
+        "Cadastro",
+        "Clientes, fornecedores e produtos — base para compras, vendas e OS.",
+    )
 
     tab_cli, tab_forn, tab_prod = st.tabs(["Clientes", "Fornecedores", "Produtos"])
 
@@ -41,7 +44,10 @@ def _clientes() -> None:
                 except Exception as e:
                     st.error(str(e))
 
-    df = cadastro.listar_clientes(apenas_ativos=False)
+    filtro_cli = st.selectbox("Filtrar", ["ativos", "todos", "inativos"], key="cli_f")
+    df = cadastro.listar_clientes(apenas_ativos=(filtro_cli == "ativos"))
+    if filtro_cli == "inativos" and not df.empty:
+        df = df[df["ativo"] == False]  # noqa: E712
     st.dataframe(df, use_container_width=True, hide_index=True)
 
     if not df.empty:
@@ -84,7 +90,10 @@ def _fornecedores() -> None:
                 except Exception as e:
                     st.error(str(e))
 
-    df = cadastro.listar_fornecedores(apenas_ativos=False)
+    filtro_forn = st.selectbox("Filtrar", ["ativos", "todos", "inativos"], key="forn_f")
+    df = cadastro.listar_fornecedores(apenas_ativos=(filtro_forn == "ativos"))
+    if filtro_forn == "inativos" and not df.empty:
+        df = df[df["ativo"] == False]  # noqa: E712
     st.dataframe(df, use_container_width=True, hide_index=True)
 
     if not df.empty:
@@ -133,7 +142,19 @@ def _produtos() -> None:
                 except Exception as e:
                     st.error(str(e))
 
-    df = cadastro.listar_produtos(apenas_ativos=False)
+    c_f1, c_f2 = st.columns(2)
+    filtro_prod = c_f1.selectbox("Filtrar", ["ativos", "todos", "inativos"], key="prod_f")
+    cat_f = c_f2.selectbox(
+        "Categoria",
+        ["todas"] + cadastro.CATEGORIAS,
+        key="prod_cat_f",
+    )
+    df = cadastro.listar_produtos(
+        apenas_ativos=(filtro_prod == "ativos"),
+        categoria=None if cat_f == "todas" else cat_f,
+    )
+    if filtro_prod == "inativos" and not df.empty:
+        df = df[df["ativo"] == False]  # noqa: E712
     st.dataframe(df, use_container_width=True, hide_index=True)
 
     if not df.empty:

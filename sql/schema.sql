@@ -3,6 +3,49 @@
 
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
+-- ENUMs idempotentes (CREATE TYPE não aceita IF NOT EXISTS em versões comuns do PG)
+DO $$ BEGIN
+    CREATE TYPE categoria_produto AS ENUM (
+        'sela', 'freio', 'estribo', 'cabecada', 'manta', 'acessorio', 'peca_reparo'
+    );
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$ BEGIN
+    CREATE TYPE status_compra AS ENUM ('rascunho', 'confirmada', 'cancelada');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$ BEGIN
+    CREATE TYPE status_venda AS ENUM ('rascunho', 'confirmada', 'cancelada');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$ BEGIN
+    CREATE TYPE status_os AS ENUM ('aberta', 'em_andamento', 'finalizada', 'cancelada');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$ BEGIN
+    CREATE TYPE tipo_servico AS ENUM ('ajuste', 'conserto', 'reforma', 'outro');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$ BEGIN
+    CREATE TYPE tipo_movimentacao AS ENUM ('entrada', 'saida');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$ BEGIN
+    CREATE TYPE origem_movimentacao AS ENUM ('compra', 'venda', 'ordem_servico', 'ajuste_manual');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$ BEGIN
+    CREATE TYPE status_financeiro AS ENUM ('aberto', 'pago', 'cancelado');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
 -- ===================== CADASTROS =====================
 
 CREATE TABLE IF NOT EXISTS usuarios (
@@ -39,10 +82,6 @@ CREATE TABLE IF NOT EXISTS fornecedores (
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE TYPE categoria_produto AS ENUM (
-    'sela', 'freio', 'estribo', 'cabecada', 'manta', 'acessorio', 'peca_reparo'
-);
-
 CREATE TABLE IF NOT EXISTS produtos (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     nome            TEXT NOT NULL,
@@ -59,8 +98,6 @@ CREATE TABLE IF NOT EXISTS produtos (
 );
 
 -- ===================== COMPRAS =====================
-
-CREATE TYPE status_compra AS ENUM ('rascunho', 'confirmada', 'cancelada');
 
 CREATE TABLE IF NOT EXISTS compras (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -87,8 +124,6 @@ CREATE TABLE IF NOT EXISTS compra_itens (
 
 -- ===================== VENDAS =====================
 
-CREATE TYPE status_venda AS ENUM ('rascunho', 'confirmada', 'cancelada');
-
 CREATE TABLE IF NOT EXISTS vendas (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     cliente_id      UUID NOT NULL REFERENCES clientes(id),
@@ -114,9 +149,6 @@ CREATE TABLE IF NOT EXISTS venda_itens (
 
 -- ===================== OPERACIONAL (OS) =====================
 
-CREATE TYPE status_os AS ENUM ('aberta', 'em_andamento', 'finalizada', 'cancelada');
-CREATE TYPE tipo_servico AS ENUM ('ajuste', 'conserto', 'reforma', 'outro');
-
 CREATE TABLE IF NOT EXISTS ordens_servico (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     cliente_id      UUID NOT NULL REFERENCES clientes(id),
@@ -132,7 +164,8 @@ CREATE TABLE IF NOT EXISTS ordens_servico (
     observacoes     TEXT,
     usuario_email   TEXT,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CHECK (data_finalizacao IS NULL OR data_finalizacao >= data_abertura)
 );
 
 CREATE TABLE IF NOT EXISTS ordem_servico_itens (
@@ -147,9 +180,6 @@ CREATE TABLE IF NOT EXISTS ordem_servico_itens (
 
 -- ===================== ESTOQUE =====================
 
-CREATE TYPE tipo_movimentacao AS ENUM ('entrada', 'saida');
-CREATE TYPE origem_movimentacao AS ENUM ('compra', 'venda', 'ordem_servico', 'ajuste_manual');
-
 CREATE TABLE IF NOT EXISTS estoque_movimentacoes (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     produto_id      UUID NOT NULL REFERENCES produtos(id),
@@ -163,12 +193,7 @@ CREATE TABLE IF NOT EXISTS estoque_movimentacoes (
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_estoque_mov_produto ON estoque_movimentacoes(produto_id);
-CREATE INDEX IF NOT EXISTS idx_estoque_mov_created ON estoque_movimentacoes(created_at);
-
 -- ===================== FINANCEIRO =====================
-
-CREATE TYPE status_financeiro AS ENUM ('aberto', 'pago', 'cancelado');
 
 CREATE TABLE IF NOT EXISTS contas_pagar (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -180,7 +205,11 @@ CREATE TABLE IF NOT EXISTS contas_pagar (
     status          status_financeiro NOT NULL DEFAULT 'aberto',
     data_pagamento  DATE,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CHECK (
+        (status = 'pago' AND data_pagamento IS NOT NULL)
+        OR (status <> 'pago')
+    )
 );
 
 CREATE TABLE IF NOT EXISTS contas_receber (
@@ -194,11 +223,38 @@ CREATE TABLE IF NOT EXISTS contas_receber (
     status          status_financeiro NOT NULL DEFAULT 'aberto',
     data_recebimento DATE,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CHECK (
+        (status = 'pago' AND data_recebimento IS NOT NULL)
+        OR (status <> 'pago')
+    )
 );
 
+-- ===================== ÍNDICES =====================
+
+CREATE INDEX IF NOT EXISTS idx_compras_fornecedor ON compras(fornecedor_id);
 CREATE INDEX IF NOT EXISTS idx_compras_data ON compras(data_compra);
+CREATE INDEX IF NOT EXISTS idx_compra_itens_compra ON compra_itens(compra_id);
+CREATE INDEX IF NOT EXISTS idx_compra_itens_produto ON compra_itens(produto_id);
+
+CREATE INDEX IF NOT EXISTS idx_vendas_cliente ON vendas(cliente_id);
 CREATE INDEX IF NOT EXISTS idx_vendas_data ON vendas(data_venda);
+CREATE INDEX IF NOT EXISTS idx_venda_itens_venda ON venda_itens(venda_id);
+CREATE INDEX IF NOT EXISTS idx_venda_itens_produto ON venda_itens(produto_id);
+
+CREATE INDEX IF NOT EXISTS idx_os_cliente ON ordens_servico(cliente_id);
 CREATE INDEX IF NOT EXISTS idx_os_data ON ordens_servico(data_abertura);
+CREATE INDEX IF NOT EXISTS idx_os_itens_ordem ON ordem_servico_itens(ordem_id);
+CREATE INDEX IF NOT EXISTS idx_os_itens_produto ON ordem_servico_itens(produto_id);
+
+CREATE INDEX IF NOT EXISTS idx_estoque_mov_produto ON estoque_movimentacoes(produto_id);
+CREATE INDEX IF NOT EXISTS idx_estoque_mov_created ON estoque_movimentacoes(created_at);
+CREATE INDEX IF NOT EXISTS idx_estoque_mov_origem ON estoque_movimentacoes(origem, origem_id);
+
 CREATE INDEX IF NOT EXISTS idx_cp_venc ON contas_pagar(vencimento);
+CREATE INDEX IF NOT EXISTS idx_cp_fornecedor ON contas_pagar(fornecedor_id);
+CREATE INDEX IF NOT EXISTS idx_cp_compra ON contas_pagar(compra_id);
 CREATE INDEX IF NOT EXISTS idx_cr_venc ON contas_receber(vencimento);
+CREATE INDEX IF NOT EXISTS idx_cr_cliente ON contas_receber(cliente_id);
+CREATE INDEX IF NOT EXISTS idx_cr_venda ON contas_receber(venda_id);
+CREATE INDEX IF NOT EXISTS idx_cr_ordem ON contas_receber(ordem_id);

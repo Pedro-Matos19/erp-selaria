@@ -12,17 +12,40 @@ from services.estoque import registrar_movimentacao
 TIPOS_SERVICO = ["ajuste", "conserto", "reforma", "outro"]
 
 
-def listar_ordens():
-    return query_df(
-        """
+def listar_ordens(status: str | None = None):
+    sql = """
         SELECT o.id, o.numero, o.tipo_servico, o.status, o.data_abertura,
                o.data_finalizacao, o.valor_mao_obra, o.valor_pecas, o.valor_total,
                c.nome AS cliente, o.descricao
         FROM ordens_servico o
         JOIN clientes c ON c.id = o.cliente_id
-        ORDER BY o.data_abertura DESC, o.created_at DESC
-        """
-    )
+        WHERE 1=1
+    """
+    params: list = []
+    if status:
+        sql += " AND o.status = %s"
+        params.append(status)
+    sql += " ORDER BY o.data_abertura DESC, o.created_at DESC"
+    return query_df(sql, params or None)
+
+
+def _assert_cliente_ativo(cur, cliente_id: str) -> None:
+    cur.execute("SELECT ativo FROM clientes WHERE id = %s", (cliente_id,))
+    row = cur.fetchone()
+    if not row:
+        raise ValueError("Cliente não encontrado")
+    if not row[0]:
+        raise ValueError("Cliente inativo")
+
+
+def _assert_produtos_ativos(cur, produto_ids: list) -> None:
+    for produto_id in produto_ids:
+        cur.execute("SELECT ativo, nome FROM produtos WHERE id = %s", (produto_id,))
+        row = cur.fetchone()
+        if not row:
+            raise ValueError("Produto não encontrado")
+        if not row[0]:
+            raise ValueError(f"Produto inativo: {row[1]}")
 
 
 def itens_ordem(ordem_id: str):
@@ -39,15 +62,18 @@ def itens_ordem(ordem_id: str):
 
 
 def _proximo_numero(cur) -> str:
+    ano = date.today().year
+    prefixo = f"OS-{ano}-"
     cur.execute(
         """
         SELECT COALESCE(MAX(CAST(SUBSTRING(numero FROM 9) AS INTEGER)), 0) + 1
         FROM ordens_servico
-        WHERE numero LIKE 'OS-%'
-        """
+        WHERE numero LIKE %s
+        """,
+        (prefixo + "%",),
     )
     n = cur.fetchone()[0]
-    return f"OS-{date.today().year}-{n:03d}"
+    return f"{prefixo}{n:03d}"
 
 
 def criar_ordem(
@@ -63,15 +89,31 @@ def criar_ordem(
         raise ValueError("Tipo de serviço inválido")
     if not descricao.strip():
         raise ValueError("Descrição obrigatória")
+    if float(valor_mao_obra) < 0:
+        raise ValueError("Valor de mão de obra inválido")
     pecas = pecas or []
+
+    normalizados: list[tuple[Any, float, float]] = []
+    valor_pecas = 0.0
+    for it in pecas:
+        qty = float(it["quantidade"])
+        preco = float(it["preco_unitario"])
+        if qty <= 0:
+            raise ValueError("Quantidade de peça inválida")
+        if preco < 0:
+            raise ValueError("Preço unitário de peça inválido")
+        if not it.get("produto_id"):
+            raise ValueError("Produto obrigatório em cada peça")
+        normalizados.append((it["produto_id"], qty, preco))
+        valor_pecas += qty * preco
+    total = float(valor_mao_obra) + valor_pecas
 
     with get_connection() as conn:
         with conn.cursor() as cur:
+            _assert_cliente_ativo(cur, cliente_id)
+            if normalizados:
+                _assert_produtos_ativos(cur, [p for p, _, _ in normalizados])
             numero = _proximo_numero(cur)
-            valor_pecas = 0.0
-            for it in pecas:
-                valor_pecas += float(it["quantidade"]) * float(it["preco_unitario"])
-            total = float(valor_mao_obra) + valor_pecas
 
             cur.execute(
                 """
@@ -89,16 +131,14 @@ def criar_ordem(
             )
             ordem_id, numero = cur.fetchone()
 
-            for it in pecas:
-                qty = float(it["quantidade"])
-                preco = float(it["preco_unitario"])
+            for produto_id, qty, preco in normalizados:
                 cur.execute(
                     """
                     INSERT INTO ordem_servico_itens
                         (ordem_id, produto_id, quantidade, preco_unitario, subtotal)
                     VALUES (%s, %s, %s, %s, %s)
                     """,
-                    (ordem_id, it["produto_id"], qty, preco, qty * preco),
+                    (ordem_id, produto_id, qty, preco, qty * preco),
                 )
 
             return {
@@ -146,6 +186,9 @@ def finalizar_ordem(ordem_id: str, usuario_email: str = "", dias_vencimento: int
                 (ordem_id,),
             )
             itens = cur.fetchall()
+            _assert_cliente_ativo(cur, str(cliente_id))
+            if itens:
+                _assert_produtos_ativos(cur, [p for p, _ in itens])
             for produto_id, qty in itens:
                 registrar_movimentacao(
                     produto_id=str(produto_id),
@@ -196,8 +239,8 @@ def cancelar_ordem(ordem_id: str) -> None:
             row = cur.fetchone()
             if not row:
                 raise ValueError("OS não encontrada")
-            if row[0] == "finalizada":
-                raise ValueError("OS finalizada não pode ser cancelada")
+            if row[0] in ("finalizada", "cancelada"):
+                raise ValueError(f"OS {row[0]} não pode ser cancelada")
             cur.execute(
                 "UPDATE ordens_servico SET status = 'cancelada', updated_at = NOW() WHERE id = %s",
                 (ordem_id,),

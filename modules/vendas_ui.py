@@ -6,13 +6,16 @@ from datetime import date
 
 import streamlit as st
 
+from modules import ui_shell
 from modules.auth_utils import current_email
 from services import cadastro, vendas
 
 
 def render() -> None:
-    st.header("Vendas")
-    st.caption("Vendas de arreios e acessórios — integra estoque e financeiro")
+    ui_shell.page_header(
+        "Vendas",
+        "Vendas de arreios → baixa de estoque e contas a receber na confirmação.",
+    )
 
     tab_nova, tab_lista = st.tabs(["Nova venda", "Listagem"])
     with tab_nova:
@@ -49,11 +52,18 @@ def _nova() -> None:
     pid = prod_map[prod]
     qty = c2.number_input("Qtd", min_value=0.001, value=1.0, step=1.0, key="vd_qty")
     preco = c3.number_input(
-        "Preço unit.", min_value=0.0, value=prod_preco.get(pid, 0.0), step=0.01, key="vd_preco"
+        "Preço unit.",
+        min_value=0.0,
+        value=prod_preco.get(pid, 0.0),
+        step=0.01,
+        key=f"vd_preco_{pid}",
     )
     if c4.button("Adicionar item", key="vd_add"):
         if qty > prod_estoque.get(pid, 0):
-            st.error("Quantidade maior que o estoque disponível (será validado na confirmação).")
+            st.warning(
+                "Quantidade maior que o estoque disponível — "
+                "a confirmação da venda validará o saldo."
+            )
         st.session_state.venda_itens.append(
             {"produto_id": pid, "produto": prod, "quantidade": qty, "preco_unitario": preco}
         )
@@ -86,12 +96,20 @@ def _nova() -> None:
 
 
 def _lista() -> None:
-    df = vendas.listar_vendas()
+    filtro = st.selectbox(
+        "Status",
+        ["todos", "rascunho", "confirmada", "cancelada"],
+        key="vd_status_f",
+    )
+    df = vendas.listar_vendas(None if filtro == "todos" else filtro)
     st.dataframe(df, use_container_width=True, hide_index=True)
 
-    rascunhos = df[df["status"] == "rascunho"] if not df.empty else df
+    rascunhos = vendas.listar_vendas("rascunho")
     if rascunhos.empty:
-        st.caption("Nenhuma venda em rascunho para confirmar.")
+        ui_shell.empty_state(
+            "Nenhuma venda em rascunho",
+            "Crie uma venda na aba Nova venda e confirme aqui.",
+        )
         return
 
     opcoes = {

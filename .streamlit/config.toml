@@ -1,8 +1,9 @@
+# Tema alinhado ao briefing FRONT do stock-manager (neutro profissional).
 [theme]
-primaryColor = "#8B5A2B"
-backgroundColor = "#F7F3EC"
-secondaryBackgroundColor = "#EFE6D9"
-textColor = "#2C241B"
+primaryColor = "#1A1A1A"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F5F5F5"
+textColor = "#171717"
 font = "sans serif"
 
 [client]

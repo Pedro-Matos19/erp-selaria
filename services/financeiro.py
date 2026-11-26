@@ -71,6 +71,32 @@ def receber_conta(conta_id: str, data_recebimento: date | None = None) -> None:
         raise ValueError("Conta a receber não encontrada ou já quitada")
 
 
+def cancelar_conta_pagar(conta_id: str) -> None:
+    n = execute(
+        """
+        UPDATE contas_pagar
+        SET status = 'cancelado', updated_at = NOW()
+        WHERE id = %s AND status = 'aberto'
+        """,
+        (conta_id,),
+    )
+    if n == 0:
+        raise ValueError("Conta a pagar não encontrada ou não está aberta")
+
+
+def cancelar_conta_receber(conta_id: str) -> None:
+    n = execute(
+        """
+        UPDATE contas_receber
+        SET status = 'cancelado', updated_at = NOW()
+        WHERE id = %s AND status = 'aberto'
+        """,
+        (conta_id,),
+    )
+    if n == 0:
+        raise ValueError("Conta a receber não encontrada ou não está aberta")
+
+
 def resumo_financeiro() -> dict:
     df = query_df(
         """

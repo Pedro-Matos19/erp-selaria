@@ -21,10 +21,7 @@ def require_login() -> dict | None:
     Em modo local sem secrets de auth, permite acesso de desenvolvimento.
     """
     if not auth_configured():
-        st.sidebar.warning(
-            "Auth Google não configurada — modo desenvolvimento ativo. "
-            "Configure `[auth]` em secrets.toml para produção."
-        )
+        st.sidebar.caption("Modo desenvolvimento · Auth Google off")
         user = {
             "email": "dev@selaria.local",
             "name": "Desenvolvedor Local",
@@ -33,9 +30,13 @@ def require_login() -> dict | None:
         return user
 
     if not st.user.is_logged_in:
-        st.title("Selaria Horizonte")
-        st.caption("ERP de selaria e arreios para cavalo")
-        st.info("Faça login com sua conta Google para acessar o sistema.")
+        from modules import ui_shell
+
+        ui_shell.inject_styles()
+        ui_shell.page_header(
+            "Selaria Horizonte",
+            "ERP de selaria e arreios para cavalo — entre com Google para continuar.",
+        )
         st.button("Entrar com Google", on_click=st.login, type="primary")
         return None
 

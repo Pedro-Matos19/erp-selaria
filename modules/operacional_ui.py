@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import streamlit as st
 
+from modules import ui_shell
 from modules.auth_utils import current_email
 from services import cadastro, operacional
 
 
 def render() -> None:
-    st.header("Operacional")
-    st.caption("Ordens de serviço: ajuste, conserto e reforma de selas/arreios")
+    ui_shell.page_header(
+        "Operacional",
+        "Ordens de serviço (ajuste, conserto, reforma) — consome peças e gera receita.",
+    )
 
     tab_nova, tab_lista = st.tabs(["Nova OS", "Listagem / ações"])
 
@@ -49,7 +52,11 @@ def _nova() -> None:
         pid = prod_map[prod]
         qty = c2.number_input("Qtd", min_value=0.001, value=1.0, key="os_qty")
         preco = c3.number_input(
-            "Preço", min_value=0.0, value=prod_preco.get(pid, 0.0), step=0.01, key="os_preco"
+            "Preço",
+            min_value=0.0,
+            value=prod_preco.get(pid, 0.0),
+            step=0.01,
+            key=f"os_preco_{pid}",
         )
         if c4.button("Add peça"):
             st.session_state.os_pecas.append(
@@ -89,14 +96,23 @@ def _nova() -> None:
 
 
 def _lista() -> None:
-    df = operacional.listar_ordens()
+    filtro = st.selectbox(
+        "Status",
+        ["todos", "aberta", "em_andamento", "finalizada", "cancelada"],
+        key="os_status_f",
+    )
+    df = operacional.listar_ordens(None if filtro == "todos" else filtro)
     st.dataframe(df, use_container_width=True, hide_index=True)
 
+    todas = operacional.listar_ordens()
     abertas = (
-        df[df["status"].isin(["aberta", "em_andamento"])] if not df.empty else df
+        todas[todas["status"].isin(["aberta", "em_andamento"])] if not todas.empty else todas
     )
     if abertas.empty:
-        st.caption("Nenhuma OS aberta ou em andamento.")
+        ui_shell.empty_state(
+            "Nenhuma OS em andamento",
+            "Abra uma ordem na aba Nova OS para iniciar, finalizar ou cancelar.",
+        )
         return
 
     opcoes = {

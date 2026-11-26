@@ -1,8 +1,12 @@
 # Selaria Horizonte — ERP (1ª VA)
 
-Sistema de gestão (ERP simplificado) para **loja de selaria e arreios para cavalo**, desenvolvido para a disciplina *Sistemas de Informação e Tecnologias* (UFAPE, 2026.2).
+ERP simplificado para **loja de selaria e arreios para cavalo**, desenvolvido na disciplina *Sistemas de Informação e Tecnologias* (UFAPE, 2026.2).
 
-**Stack obrigatória:** Python · Streamlit · PostgreSQL (Supabase) · Auth Google · Streamlit Community Cloud · GitHub
+Integra cadastro, compras, vendas, estoque, ordens de serviço e financeiro em PostgreSQL (Supabase), com autenticação Google e base preparada para BI na 2ª VA.
+
+**Stack:** Python · Streamlit · PostgreSQL (Supabase) · Auth Google · Streamlit Community Cloud · GitHub
+
+Documentação técnica: [`docs/DOCUMENTACAO_1VA.md`](docs/DOCUMENTACAO_1VA.md)
 
 ---
 
@@ -10,27 +14,32 @@ Sistema de gestão (ERP simplificado) para **loja de selaria e arreios para cava
 
 | Módulo | Função |
 |---|---|
-| Cadastro | Clientes, fornecedores, produtos |
-| Compras | Aquisições → estoque + contas a pagar |
-| Vendas | Vendas → estoque + contas a receber |
-| Estoque | Saldos, histórico, ajustes |
-| Operacional | Ordens de serviço (ajuste/conserto) |
+| Cadastro | Clientes, fornecedores e produtos |
+| Compras | Aquisições → entrada de estoque + contas a pagar |
+| Vendas | Vendas → saída de estoque + contas a receber |
+| Estoque | Saldos, histórico imutável e ajustes manuais |
+| Operacional | Ordens de serviço (ajuste/conserto/reforma) |
 | Financeiro | Contas a pagar/receber e consolidação |
 
-Documentação técnica: [`docs/DOCUMENTACAO_1VA.md`](docs/DOCUMENTACAO_1VA.md)
+---
+
+## Pré-requisitos
+
+- Python 3.10+
+- Conta no [Supabase](https://supabase.com) (PostgreSQL)
+- (Opcional) projeto no [Google Cloud Console](https://console.cloud.google.com/) para Auth Google
+- (Opcional) conta no [Streamlit Community Cloud](https://share.streamlit.io) para publicação
 
 ---
 
 ## 1. Criar o banco no Supabase
 
-1. Acesse [https://supabase.com](https://supabase.com) e crie uma conta (pode usar Google).
-2. **New project** → anote a senha do banco.
-3. Em **Project Settings → Database → Connection string → URI**, copie a URL  
-   (formato `postgresql://postgres.[ref]:[SENHA]@aws-0-....pooler.supabase.com:6543/postgres`  
-   ou a connection string direta na porta `5432`).
-4. Abra **SQL Editor** e execute, nesta ordem:
-   - conteúdo de `sql/schema.sql`
-   - conteúdo de `sql/seed.sql`
+1. Crie um projeto em [supabase.com](https://supabase.com) e anote a senha do banco.
+2. Em **Project Settings → Database → Connection string → URI**, copie a URL  
+   (`postgresql://…@…supabase.com:5432/postgres` ou pooler na porta `6543`).
+3. No **SQL Editor**, execute nesta ordem:
+   - `sql/schema.sql`
+   - `sql/seed.sql`
 
 ---
 
@@ -50,7 +59,7 @@ Edite `.streamlit/secrets.toml` e preencha `DATABASE_URL` com a URI do Supabase.
 streamlit run app.py
 ```
 
-Sem a seção `[auth]` completa, o sistema abre em **modo desenvolvimento** (login simulado), útil para testar módulos.
+Sem a seção `[auth]` completa, o app abre em **modo desenvolvimento** (usuário simulado `dev@selaria.local`), útil para testar os módulos.
 
 ---
 
@@ -72,21 +81,19 @@ client_secret = "...."
 server_metadata_url = "https://accounts.google.com/.well-known/openid-configuration"
 ```
 
-Documentação: [Streamlit Authentication](https://docs.streamlit.io/develop/concepts/connections/authentication)
+Referência: [Streamlit Authentication](https://docs.streamlit.io/develop/concepts/connections/authentication)
 
 ---
 
 ## 4. GitHub
 
-```powershell
-cd "$env:USERPROFILE\OneDrive\Documentos\erp-selaria"
-git init
-git add .
-git commit -m "Initial commit: ERP Selaria Horizonte (1a VA)"
-gh repo create erp-selaria --private --source=. --remote=origin --push
-```
+O repositório já pode existir. Para publicar ou atualizar:
 
-(Ou crie o repositório pela interface do GitHub e faça `git remote add` + `git push`.)
+```powershell
+git add .
+git commit -m "docs: atualiza README e documentacao 1a VA"
+git push -u origin main
+```
 
 > Nunca versionar `.streamlit/secrets.toml` (já está no `.gitignore`).
 
@@ -94,10 +101,10 @@ gh repo create erp-selaria --private --source=. --remote=origin --push
 
 ## 5. Publicar no Streamlit Community Cloud
 
-1. Acesse [https://share.streamlit.io](https://share.streamlit.io) e entre com GitHub.
-2. **New app** → selecione o repositório `erp-selaria`, branch `main`, arquivo `app.py`.
+1. Acesse [share.streamlit.io](https://share.streamlit.io) e entre com GitHub.
+2. **New app** → repositório `erp-selaria`, branch `main`, arquivo `app.py`.
 3. Em **Advanced settings → Secrets**, cole `DATABASE_URL` e a seção `[auth]` completa.
-4. Deploy. A URL pública será algo como `https://erp-selaria-xxxx.streamlit.app`.
+4. Deploy. A URL será algo como `https://erp-selaria-xxxx.streamlit.app`.
 
 ---
 
@@ -105,22 +112,23 @@ gh repo create erp-selaria --private --source=. --remote=origin --push
 
 ```
 erp-selaria/
-  app.py
+  app.py              # Entrada / navegação Streamlit
   requirements.txt
-  db/           # conexão PostgreSQL
-  services/     # regras de negócio integradas
-  modules/      # telas Streamlit
-  sql/          # schema + seed
-  docs/         # documentação 1ª VA
-  .streamlit/   # tema + exemplo de secrets
+  db/                 # Conexão PostgreSQL
+  services/           # Regras de negócio integradas
+  modules/            # Telas Streamlit
+  sql/                # schema.sql + seed.sql
+  docs/               # Documentação 1ª VA
+  .streamlit/         # Tema + secrets.toml.example
 ```
 
 ---
 
 ## Demonstração sugerida (fluxo completo)
 
-1. Cadastro → conferir produtos do seed  
-2. Compras → nova compra → confirmar → Estoque sobe / Financeiro gera a pagar  
-3. Vendas → nova venda → confirmar → Estoque desce / Financeiro gera a receber  
-4. Operacional → abrir OS com peças → finalizar → peças consumidas + a receber  
-5. Financeiro → quitar/receber e ver consolidação do mês  
+1. **Cadastro** → conferir produtos do seed  
+2. **Compras** → nova compra → confirmar → estoque sobe / financeiro gera a pagar  
+3. **Vendas** → nova venda → confirmar → estoque desce / financeiro gera a receber  
+4. **Operacional** → abrir OS com peças → finalizar → peças consumidas + a receber  
+5. **Estoque** → saldos e histórico de movimentações  
+6. **Financeiro** → quitar/receber e ver consolidação do mês  

@@ -1,6 +1,6 @@
 """
 Selaria Horizonte — ERP Streamlit (1ª VA)
-Sistema de gestão para loja de selaria e arreios.
+Shell visual alinhado ao briefing FRONT do stock-manager.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from modules import (
     estoque_ui,
     financeiro_ui,
     operacional_ui,
+    ui_shell,
     vendas_ui,
 )
 
@@ -24,53 +25,50 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-MODULOS = {
-    "Início": "inicio",
-    "Cadastro": "cadastro",
-    "Compras": "compras",
-    "Vendas": "vendas",
-    "Estoque": "estoque",
-    "Operacional": "operacional",
-    "Financeiro": "financeiro",
-}
-
 
 def _inicio(user: dict) -> None:
-    st.title("Selaria Horizonte")
-    st.subheader("ERP de selaria e arreios para cavalo")
+    ui_shell.page_header(
+        "Início",
+        "Fluxo operacional da selaria — cadastro, compras, vendas, OS, estoque e financeiro.",
+    )
     st.write(
         f"Olá, **{user.get('name', user.get('email'))}**. "
         "Use o menu lateral para navegar entre os módulos."
     )
 
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        st.metric("Persistência", "PostgreSQL")
+        st.caption("Supabase")
+    with c2:
+        st.metric("Integração", "Módulos")
+        st.caption("Estoque + financeiro na mesma transação")
+    with c3:
+        st.metric("Auth", "Google / Dev")
+        st.caption(user.get("email", ""))
+
     st.markdown(
         """
-        ### Fluxo operacional
-        1. **Cadastro** — clientes, fornecedores e produtos (selas, freios, estribos…)
-        2. **Compras** — entrada de mercadoria → atualiza estoque e gera conta a pagar
-        3. **Vendas** — saída de mercadoria → baixa estoque e gera conta a receber
-        4. **Operacional** — ordens de ajuste/conserto → consome peças e gera receita
-        5. **Estoque** — saldos e histórico de movimentações
-        6. **Financeiro** — consolidação de contas a pagar/receber
-
-        > Os dados gerados aqui alimentarão o módulo de BI na 2ª VA.
+        **Demonstração sugerida**
+        1. **Cadastro** — conferir produtos do seed  
+        2. **Compras** — nova compra → confirmar → estoque sobe / a pagar  
+        3. **Vendas** — nova venda → confirmar → estoque desce / a receber  
+        4. **Operacional** — abrir OS com peças → finalizar  
+        5. **Estoque** — saldos e histórico  
+        6. **Financeiro** — quitar/receber e ver consolidação  
         """
     )
 
-    cols = st.columns(3)
-    cols[0].info("Persistência em PostgreSQL (Supabase)")
-    cols[1].info("Módulos integrados com regras de negócio")
-    cols[2].info("Autenticação Google")
-
 
 def main() -> None:
+    ui_shell.inject_styles()
     user = auth_utils.require_login()
     if user is None:
         return
 
-    st.sidebar.title("Selaria Horizonte")
+    ui_shell.brand_sidebar()
     st.sidebar.caption(user.get("email", ""))
-    pagina = st.sidebar.radio("Módulos", list(MODULOS.keys()))
+    pagina = ui_shell.render_nav()
     auth_utils.logout_button()
 
     try:
