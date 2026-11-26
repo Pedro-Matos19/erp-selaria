@@ -21,7 +21,6 @@ def require_login() -> dict | None:
     Em modo local sem secrets de auth, permite acesso de desenvolvimento.
     """
     if not auth_configured():
-        st.sidebar.caption("Modo desenvolvimento · Auth Google off")
         user = {
             "email": "dev@selaria.local",
             "name": "Desenvolvedor Local",

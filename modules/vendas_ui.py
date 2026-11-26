@@ -17,25 +17,66 @@ def render() -> None:
         "Vendas de arreios → baixa de estoque e contas a receber na confirmação.",
     )
 
-    tab_nova, tab_lista = st.tabs(["Nova venda", "Listagem"])
-    with tab_nova:
-        _nova()
-    with tab_lista:
-        _lista()
+    top_l, top_r = st.columns([3, 1], vertical_alignment="bottom")
+    with top_l:
+        filtro = st.selectbox("Status", ui_shell.STATUS_MOV, key="vd_status_f")
+    with top_r:
+        if st.button("Nova venda", type="primary", use_container_width=True, key="btn_nova_venda"):
+            _dialog_nova_venda()
+
+    codigo = ui_shell.status_mov_codigo(filtro)
+    df = vendas.listar_vendas(None if codigo == "todos" else codigo)
+    if df.empty:
+        ui_shell.empty_state("Nenhuma venda", "Clique em Nova venda para registrar.")
+        return
+
+    row = ui_shell.select_row(df, ui_shell.COLS_VENDA, key=f"vd_table_{filtro}")
+    if row is None:
+        st.caption("Selecione uma venda para ver os itens e confirmar o rascunho.")
+        return
+
+    st.caption(f"{row['numero']} · {row['cliente']}")
+    ui_shell.show_frame(vendas.itens_venda(str(row["id"])), ui_shell.COLS_ITEM)
+
+    if ui_shell.codigo(row["status"]) != "rascunho":
+        st.caption(f"Venda {ui_shell.legenda(row['status'], 'status').lower()}.")
+        return
+
+    c1, c2, _ = st.columns([1, 1, 2])
+    if c1.button("Confirmar venda", type="primary", key="vd_confirm"):
+        try:
+            result = vendas.confirmar_venda(str(row["id"]), usuario_email=current_email())
+            st.success(f"Venda {result['numero']} confirmada. Estoque baixado e conta a receber gerada.")
+            st.rerun()
+        except Exception as e:
+            st.error(str(e))
+    if c2.button("Cancelar rascunho", key="vd_cancel"):
+        try:
+            vendas.cancelar_venda(str(row["id"]))
+            st.warning("Venda cancelada.")
+            st.rerun()
+        except Exception as e:
+            st.error(str(e))
 
 
-def _nova() -> None:
+@st.dialog("Nova venda", width="large")
+def _dialog_nova_venda() -> None:
     clientes = cadastro.listar_clientes()
     produtos = cadastro.listar_produtos()
     if clientes.empty or produtos.empty:
         st.warning("Cadastre clientes e produtos antes de registrar vendas.")
         return
 
-    cli_map = {r["nome"]: str(r["id"]) for _, r in clientes.iterrows()}
-    prod_map = {
-        f"{r['nome']} (estoque: {r['estoque_atual']})": str(r["id"])
-        for _, r in produtos.iterrows()
-    }
+    cli_map = ui_shell.mapa_rotulos(
+        [(str(r["nome"]), str(r["id"])) for _, r in clientes.iterrows()]
+    )
+    prod_map = ui_shell.mapa_rotulos(
+        [
+            (ui_shell.rotulo_produto(r["nome"], r["estoque_atual"], r.get("unidade")), str(r["id"]))
+            for _, r in produtos.iterrows()
+        ]
+    )
+    prod_nome = {str(r["id"]): str(r["nome"]) for _, r in produtos.iterrows()}
     prod_preco = {str(r["id"]): float(r["preco_venda"]) for _, r in produtos.iterrows()}
     prod_estoque = {str(r["id"]): float(r["estoque_atual"]) for _, r in produtos.iterrows()}
 
@@ -43,97 +84,56 @@ def _nova() -> None:
         st.session_state.venda_itens = []
 
     cliente = st.selectbox("Cliente", list(cli_map.keys()))
-    data_v = st.date_input("Data da venda", value=date.today())
+    data_v = st.date_input("Data da venda", value=date.today(), format="DD/MM/YYYY")
     obs = st.text_input("Observações", key="vd_obs")
 
-    st.subheader("Itens")
-    c1, c2, c3, c4 = st.columns([3, 1, 1, 1])
+    st.markdown("**Itens**")
+    c1, c2, c3, c4 = st.columns([3, 1, 1.2, 1.2], vertical_alignment="bottom")
     prod = c1.selectbox("Produto", list(prod_map.keys()), key="vd_prod")
     pid = prod_map[prod]
     qty = c2.number_input("Qtd", min_value=0.001, value=1.0, step=1.0, key="vd_qty")
     preco = c3.number_input(
-        "Preço unit.",
+        "Preço unitário",
         min_value=0.0,
         value=prod_preco.get(pid, 0.0),
         step=0.01,
         key=f"vd_preco_{pid}",
     )
-    if c4.button("Adicionar item", key="vd_add"):
+    if c4.button("Adicionar", type="primary", key="vd_add", use_container_width=True):
         if qty > prod_estoque.get(pid, 0):
-            st.warning(
-                "Quantidade maior que o estoque disponível — "
-                "a confirmação da venda validará o saldo."
-            )
+            st.session_state.vd_aviso_estoque = True
         st.session_state.venda_itens.append(
-            {"produto_id": pid, "produto": prod, "quantidade": qty, "preco_unitario": preco}
+            {
+                "produto_id": pid,
+                "produto": prod_nome[pid],
+                "quantidade": qty,
+                "preco_unitario": preco,
+            }
         )
+        st.rerun(scope="fragment")
 
-    if st.session_state.venda_itens:
-        st.dataframe(st.session_state.venda_itens, use_container_width=True, hide_index=True)
-        total = sum(i["quantidade"] * i["preco_unitario"] for i in st.session_state.venda_itens)
-        st.metric("Total", f"R$ {total:,.2f}")
+    itens = st.session_state.venda_itens
+    if st.session_state.pop("vd_aviso_estoque", False):
+        st.warning("Quantidade maior que o estoque. A confirmação da venda valida o saldo.")
+    ui_shell.render_linhas("venda_itens", "vd")
 
-        col_a, col_b = st.columns(2)
-        if col_a.button("Limpar itens", key="vd_clear"):
-            st.session_state.venda_itens = []
-            st.rerun()
-        if col_b.button("Salvar como rascunho", type="primary", key="vd_save"):
-            try:
-                result = vendas.criar_venda(
-                    cliente_id=cli_map[cliente],
-                    itens=st.session_state.venda_itens,
-                    data_venda=data_v,
-                    observacoes=obs,
-                    usuario_email=current_email(),
-                )
-                st.session_state.venda_itens = []
-                st.success(f"Venda {result['numero']} criada (rascunho)")
-                st.rerun()
-            except Exception as e:
-                st.error(str(e))
-    else:
-        st.info("Adicione itens à venda.")
-
-
-def _lista() -> None:
-    filtro = st.selectbox(
-        "Status",
-        ["todos", "rascunho", "confirmada", "cancelada"],
-        key="vd_status_f",
-    )
-    df = vendas.listar_vendas(None if filtro == "todos" else filtro)
-    st.dataframe(df, use_container_width=True, hide_index=True)
-
-    rascunhos = vendas.listar_vendas("rascunho")
-    if rascunhos.empty:
-        ui_shell.empty_state(
-            "Nenhuma venda em rascunho",
-            "Crie uma venda na aba Nova venda e confirme aqui.",
-        )
-        return
-
-    opcoes = {
-        f"{r['numero']} — {r['cliente']} — R$ {r['valor_total']:.2f}": str(r["id"])
-        for _, r in rascunhos.iterrows()
-    }
-    escolha = st.selectbox("Venda em rascunho", list(opcoes.keys()), key="vd_sel")
-    vid = opcoes[escolha]
-    st.dataframe(vendas.itens_venda(vid), use_container_width=True, hide_index=True)
-
-    c1, c2 = st.columns(2)
-    if c1.button("Confirmar venda", type="primary"):
+    col_a, col_b, col_c = st.columns(3)
+    if col_a.button("Limpar itens", disabled=not itens, key="vd_clear"):
+        st.session_state.venda_itens = []
+        st.rerun(scope="fragment")
+    if col_b.button("Salvar rascunho", type="primary", disabled=not itens, key="vd_save"):
         try:
-            result = vendas.confirmar_venda(vid, usuario_email=current_email())
-            st.success(
-                f"Confirmada {result['numero']}: estoque baixado e conta a receber gerada."
+            result = vendas.criar_venda(
+                cliente_id=cli_map[cliente],
+                itens=st.session_state.venda_itens,
+                data_venda=data_v,
+                observacoes=obs,
+                usuario_email=current_email(),
             )
+            st.session_state.venda_itens = []
+            st.success(f"Venda {result['numero']} salva como rascunho.")
             st.rerun()
         except Exception as e:
             st.error(str(e))
-    if c2.button("Cancelar rascunho", key="vd_cancel"):
-        try:
-            vendas.cancelar_venda(vid)
-            st.warning("Venda cancelada")
-            st.rerun()
-        except Exception as e:
-            st.error(str(e))
+    if col_c.button("Fechar", key="vd_close"):
+        st.rerun()

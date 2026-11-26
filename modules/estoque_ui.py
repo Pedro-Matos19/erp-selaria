@@ -15,49 +15,56 @@ def render() -> None:
         "Saldos, histórico imutável e ajustes manuais de inventário.",
     )
 
-    tab_saldo, tab_hist, tab_ajuste = st.tabs(["Saldos", "Histórico", "Ajuste manual"])
+    tab_saldo, tab_hist = st.tabs(["Saldos", "Histórico"])
 
     with tab_saldo:
         apenas_min = st.checkbox("Somente abaixo do mínimo")
         df = estoque.listar_saldos(abaixo_minimo=apenas_min)
-        st.dataframe(df, use_container_width=True, hide_index=True)
-        if not df.empty and (df["abaixo_minimo"] == True).any():  # noqa: E712
-            st.warning("Há produtos abaixo do estoque mínimo.")
+        if df.empty:
+            ui_shell.empty_state("Sem saldos", "Cadastre produtos ou confirme compras.")
+        else:
+            row = ui_shell.select_row(df, ui_shell.COLS_SALDO, key=f"est_table_{apenas_min}")
+            if not apenas_min and (df["abaixo_minimo"] == True).any():  # noqa: E712
+                st.warning("Há produtos abaixo do estoque mínimo.")
+            if row is None:
+                st.caption("Selecione um produto para ajustar o saldo.")
+            elif st.button("Ajustar selecionado", type="primary", key="btn_ajuste"):
+                _dialog_ajuste(str(row["id"]), str(row["nome"]), float(row["estoque_atual"]))
 
     with tab_hist:
         produtos = cadastro.listar_produtos(apenas_ativos=False)
         opcoes = {"Todos": None}
         if not produtos.empty:
-            opcoes.update({r["nome"]: str(r["id"]) for _, r in produtos.iterrows()})
-        escolha = st.selectbox("Filtrar produto", list(opcoes.keys()))
+            opcoes.update(ui_shell.mapa_rotulos(
+                [(str(r["nome"]), str(r["id"])) for _, r in produtos.iterrows()]
+            ))
+        escolha = st.selectbox("Produto", list(opcoes.keys()))
         hist = estoque.historico(produto_id=opcoes[escolha])
-        st.dataframe(hist, use_container_width=True, hide_index=True)
+        if hist.empty:
+            ui_shell.empty_state("Sem movimentações", "Confirme uma compra, uma venda ou um ajuste.")
+        else:
+            ui_shell.show_frame(hist, ui_shell.COLS_HIST)
 
-    with tab_ajuste:
-        produtos = cadastro.listar_produtos()
-        if produtos.empty:
-            st.info("Nenhum produto ativo.")
-            return
-        opcoes = {
-            f"{r['nome']} (atual: {r['estoque_atual']})": (str(r["id"]), float(r["estoque_atual"]))
-            for _, r in produtos.iterrows()
-        }
-        escolha = st.selectbox("Produto", list(opcoes.keys()), key="aj_prod")
-        pid, atual = opcoes[escolha]
-        novo = st.number_input("Novo saldo", min_value=0.0, value=atual, step=1.0)
-        obs = st.text_input("Motivo do ajuste *")
-        if st.button("Aplicar ajuste", type="primary"):
-            if not obs.strip():
-                st.error("Informe o motivo")
-            else:
-                try:
-                    result = estoque.ajuste_manual(
-                        pid, novo, obs, usuario_email=current_email()
-                    )
-                    if result.get("alterado"):
-                        st.success(f"Saldo atualizado para {result['saldo_apos']}")
-                    else:
-                        st.info("Saldo inalterado")
-                    st.rerun()
-                except Exception as e:
-                    st.error(str(e))
+
+@st.dialog("Ajuste manual de estoque", width="large")
+def _dialog_ajuste(pid: str, nome: str, atual: float) -> None:
+    st.write(f"**{nome}**")
+    st.caption(f"Saldo atual: {ui_shell.format_qty(atual)}")
+    novo = st.number_input("Novo saldo", min_value=0.0, value=atual, step=1.0)
+    obs = st.text_input("Motivo do ajuste *")
+    col_a, col_b = st.columns(2)
+    if col_a.button("Aplicar ajuste", type="primary"):
+        if not obs.strip():
+            st.error("Informe o motivo.")
+        else:
+            try:
+                result = estoque.ajuste_manual(pid, novo, obs, usuario_email=current_email())
+                if result.get("alterado"):
+                    st.success(f"Saldo atualizado para {ui_shell.format_qty(result['saldo_apos'])}.")
+                else:
+                    st.info("Saldo inalterado.")
+                st.rerun()
+            except Exception as e:
+                st.error(str(e))
+    if col_b.button("Fechar", key="aj_close"):
+        st.rerun()

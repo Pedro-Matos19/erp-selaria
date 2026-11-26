@@ -17,6 +17,7 @@ from modules import (
     ui_shell,
     vendas_ui,
 )
+from services import estoque, financeiro, operacional
 
 st.set_page_config(
     page_title="Selaria Horizonte ERP",
@@ -29,35 +30,49 @@ st.set_page_config(
 def _inicio(user: dict) -> None:
     ui_shell.page_header(
         "Início",
-        "Fluxo operacional da selaria — cadastro, compras, vendas, OS, estoque e financeiro.",
+        "O que precisa de atenção agora na selaria.",
     )
-    st.write(
-        f"Olá, **{user.get('name', user.get('email'))}**. "
-        "Use o menu lateral para navegar entre os módulos."
+    nome = user.get("name") or user.get("email")
+    st.write(f"Olá, **{nome}**.")
+
+    resumo = financeiro.resumo_financeiro()
+    baixos = estoque.listar_saldos(abaixo_minimo=True)
+    ordens = operacional.listar_ordens()
+    abertas = ordens.iloc[0:0]
+    if not ordens.empty:
+        abertas = ordens[ordens["status"].astype(str).isin(["aberta", "em_andamento"])]
+
+    n_os = int(len(abertas))
+    n_min = 0 if baixos.empty else int(len(baixos))
+    ui_shell.metric_cards(
+        [
+            ("Ordens em aberto", str(n_os), "alert" if n_os else "default"),
+            ("Abaixo do mínimo", str(n_min), "alert" if n_min else "default"),
+            ("A pagar", ui_shell.format_brl(resumo["a_pagar"]), "default"),
+            ("A receber", ui_shell.format_brl(resumo["a_receber"]), "default"),
+        ]
     )
 
-    c1, c2, c3 = st.columns(3)
-    with c1:
-        st.metric("Persistência", "PostgreSQL")
-        st.caption("Supabase")
-    with c2:
-        st.metric("Integração", "Módulos")
-        st.caption("Estoque + financeiro na mesma transação")
-    with c3:
-        st.metric("Auth", "Google / Dev")
-        st.caption(user.get("email", ""))
+    c1, c2, c3, c4 = st.columns(4)
+    if c1.button("Ver ordens", use_container_width=True):
+        ui_shell.go("Operacional")
+    if c2.button("Ver estoque", use_container_width=True):
+        ui_shell.go("Estoque")
+    if c3.button("Ver a pagar", use_container_width=True):
+        ui_shell.go("Financeiro")
+    if c4.button("Ver a receber", use_container_width=True):
+        ui_shell.go("Financeiro")
 
-    st.markdown(
-        """
-        **Demonstração sugerida**
-        1. **Cadastro** — conferir produtos do seed  
-        2. **Compras** — nova compra → confirmar → estoque sobe / a pagar  
-        3. **Vendas** — nova venda → confirmar → estoque desce / a receber  
-        4. **Operacional** — abrir OS com peças → finalizar  
-        5. **Estoque** — saldos e histórico  
-        6. **Financeiro** — quitar/receber e ver consolidação  
-        """
-    )
+    if abertas.empty and baixos.empty:
+        st.caption("Nenhuma ordem aberta e nenhum produto abaixo do mínimo.")
+        return
+
+    if not abertas.empty:
+        st.markdown("**Ordens em aberto**")
+        ui_shell.show_frame(abertas, ui_shell.COLS_OS_HOME)
+    if not baixos.empty:
+        st.markdown("**Abaixo do mínimo**")
+        ui_shell.show_frame(baixos, ui_shell.COLS_SALDO_HOME)
 
 
 def main() -> None:
@@ -67,8 +82,12 @@ def main() -> None:
         return
 
     ui_shell.brand_sidebar()
-    st.sidebar.caption(user.get("email", ""))
     pagina = ui_shell.render_nav()
+    ui_shell.sidebar_user(
+        user.get("name", ""),
+        user.get("email", ""),
+        desenvolvimento=not auth_utils.auth_configured(),
+    )
     auth_utils.logout_button()
 
     try:
