@@ -15,9 +15,12 @@ def database_url() -> str:
             import tomllib
 
             url = tomllib.loads(secrets.read_text(encoding="utf-8")).get("DATABASE_URL")
+    url = (url or "").strip().strip("\"'").strip()
     if not url:
         sys.exit("DATABASE_URL não configurada (variável de ambiente ou .streamlit/secrets.toml).")
-    if "sslmode=" not in url.lower():
+    if not url.startswith(("postgresql://", "postgres://")):
+        sys.exit("DATABASE_URL deve começar com 'postgresql://' (confira o secret no GitHub).")
+    if "sslmode="not in url.lower():
         url += ("&" if "?" in url else "?") + "sslmode=require"
     return url
 
