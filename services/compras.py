@@ -1,5 +1,3 @@
-"""Compras: cria rascunho, confirma (estoque + contas a pagar)."""
-
 from __future__ import annotations
 
 from datetime import date, timedelta
@@ -82,7 +80,6 @@ def criar_compra(
     observacoes: str = "",
     usuario_email: str = "",
 ) -> dict:
-    """itens: [{produto_id, quantidade, preco_unitario}]"""
     if not itens:
         raise ValueError("Informe ao menos um item")
     data_compra = data_compra or date.today()
@@ -111,7 +108,7 @@ def criar_compra(
                 """
                 INSERT INTO compras
                     (fornecedor_id, numero, status, data_compra, valor_total, observacoes, usuario_email)
-                VALUES (%s, %s, 'rascunho', %s, %s, %s, %s)
+                VALUES (%s, %s, 'Rascunho', %s, %s, %s, %s)
                 RETURNING id, numero
                 """,
                 (
@@ -135,7 +132,6 @@ def criar_compra(
 
 
 def confirmar_compra(compra_id: str, usuario_email: str = "", dias_vencimento: int = 30) -> dict:
-    """Confirma compra: entrada de estoque + conta a pagar."""
     with get_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -147,7 +143,7 @@ def confirmar_compra(compra_id: str, usuario_email: str = "", dias_vencimento: i
             if not row:
                 raise ValueError("Compra não encontrada")
             _, fornecedor_id, status, valor_total, numero, data_compra = row
-            if status != "rascunho":
+            if status != "Rascunho":
                 raise ValueError(f"Compra não está em rascunho (status={status})")
 
             cur.execute(
@@ -164,8 +160,8 @@ def confirmar_compra(compra_id: str, usuario_email: str = "", dias_vencimento: i
             for produto_id, qty, preco in itens:
                 registrar_movimentacao(
                     produto_id=str(produto_id),
-                    tipo="entrada",
-                    origem="compra",
+                    tipo="Entrada",
+                    origem="Compra",
                     quantidade=float(qty),
                     origem_id=str(compra_id),
                     observacao=f"Entrada compra {numero}",
@@ -178,7 +174,7 @@ def confirmar_compra(compra_id: str, usuario_email: str = "", dias_vencimento: i
                 )
 
             cur.execute(
-                "UPDATE compras SET status = 'confirmada', updated_at = NOW() WHERE id = %s",
+                "UPDATE compras SET status = 'Confirmada', updated_at = NOW() WHERE id = %s",
                 (compra_id,),
             )
 
@@ -187,7 +183,7 @@ def confirmar_compra(compra_id: str, usuario_email: str = "", dias_vencimento: i
                 """
                 INSERT INTO contas_pagar
                     (fornecedor_id, compra_id, descricao, valor, vencimento, status)
-                VALUES (%s, %s, %s, %s, %s, 'aberto')
+                VALUES (%s, %s, %s, %s, %s, 'Aberto')
                 RETURNING id
                 """,
                 (
@@ -211,9 +207,9 @@ def cancelar_compra(compra_id: str) -> None:
             row = cur.fetchone()
             if not row:
                 raise ValueError("Compra não encontrada")
-            if row[0] != "rascunho":
+            if row[0] != "Rascunho":
                 raise ValueError("Só é possível cancelar compras em rascunho")
             cur.execute(
-                "UPDATE compras SET status = 'cancelada', updated_at = NOW() WHERE id = %s",
+                "UPDATE compras SET status = 'Cancelada', updated_at = NOW() WHERE id = %s",
                 (compra_id,),
             )

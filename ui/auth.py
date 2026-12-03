@@ -1,10 +1,9 @@
-"""Autenticação Google via Streamlit Auth (OIDC)."""
-
 from __future__ import annotations
 
 import streamlit as st
 
 from db.connection import execute_returning, query_df
+from ui import componentes as comp, estilos
 
 
 def auth_configured() -> bool:
@@ -16,10 +15,6 @@ def auth_configured() -> bool:
 
 
 def require_login() -> dict | None:
-    """
-    Retorna dict do usuário autenticado ou None.
-    Em modo local sem secrets de auth, permite acesso de desenvolvimento.
-    """
     if not auth_configured():
         user = {
             "email": "dev@selaria.local",
@@ -29,10 +24,8 @@ def require_login() -> dict | None:
         return user
 
     if not st.user.is_logged_in:
-        from modules import ui_shell
-
-        ui_shell.inject_styles()
-        ui_shell.page_header(
+        estilos.inject_styles()
+        comp.page_header(
             "Selaria Horizonte",
             "ERP de selaria e arreios para cavalo — entre com Google para continuar.",
         )
@@ -72,7 +65,6 @@ def _upsert_usuario(email: str, nome: str, google_sub: str | None) -> None:
                 (nome, email),
             )
     except Exception:
-        # Não bloqueia o uso se a tabela ainda não existir
         pass
 
 

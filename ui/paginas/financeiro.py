@@ -1,18 +1,13 @@
-"""UI — módulo Financeiro."""
-
 from __future__ import annotations
 
 import streamlit as st
 
-from modules import ui_shell
 from services import financeiro
+from ui import componentes as comp, constantes as const, formatacao as fmt
 
 
 def render() -> None:
-    ui_shell.page_header(
-        "Financeiro",
-        "Contas a pagar, contas a receber e o fechamento do mês.",
-    )
+    comp.page_header("Financeiro")
 
     try:
         resumo = financeiro.resumo_financeiro()
@@ -21,15 +16,15 @@ def render() -> None:
         return
 
     saldo = float(resumo["saldo_projetado"])
-    ui_shell.metric_cards(
+    comp.metric_cards(
         [
-            ("A pagar", ui_shell.format_brl(resumo["a_pagar"]), "default"),
-            ("A receber", ui_shell.format_brl(resumo["a_receber"]), "default"),
-            ("Saldo projetado", ui_shell.format_brl(saldo), "negative" if saldo < 0 else "default"),
-            ("Serviços no mês", ui_shell.format_brl(resumo["servicos_mes"]), "default"),
-            ("Vendas no mês", ui_shell.format_brl(resumo["vendas_mes"]), "default"),
-            ("Compras no mês", ui_shell.format_brl(resumo["compras_mes"]), "default"),
-            ("Recebido no mês", ui_shell.format_brl(resumo["recebido_mes"]), "default"),
+            ("A pagar", fmt.format_brl(resumo["a_pagar"]), "default"),
+            ("A receber", fmt.format_brl(resumo["a_receber"]), "default"),
+            ("Saldo projetado", fmt.format_brl(saldo), "negative" if saldo < 0 else "default"),
+            ("Serviços no mês", fmt.format_brl(resumo["servicos_mes"]), "default"),
+            ("Vendas no mês", fmt.format_brl(resumo["vendas_mes"]), "default"),
+            ("Compras no mês", fmt.format_brl(resumo["compras_mes"]), "default"),
+            ("Recebido no mês", fmt.format_brl(resumo["recebido_mes"]), "default"),
         ]
     )
 
@@ -39,7 +34,7 @@ def render() -> None:
         _contas(
             "pagar",
             financeiro.listar_contas_pagar,
-            ui_shell.COLS_PAGAR,
+            const.COLS_PAGAR,
             financeiro.pagar_conta,
             financeiro.cancelar_conta_pagar,
             "Marcar como pago",
@@ -52,7 +47,7 @@ def render() -> None:
         _contas(
             "receber",
             financeiro.listar_contas_receber,
-            ui_shell.COLS_RECEBER,
+            const.COLS_RECEBER,
             financeiro.receber_conta,
             financeiro.cancelar_conta_receber,
             "Marcar como recebido",
@@ -63,20 +58,20 @@ def render() -> None:
 
 
 def _contas(prefix, listar, columns, quitar, cancelar, ok_label, ok_msg, cancel_msg, vazio) -> None:
-    filtro = st.selectbox("Status", ui_shell.STATUS_FIN, key=f"{prefix}_f")
-    codigo = ui_shell.status_fin_codigo(filtro)
+    filtro = st.selectbox("Status", const.STATUS_FIN, key=f"{prefix}_f")
+    codigo = const.status_fin_codigo(filtro)
     df = listar(None if codigo == "todos" else codigo)
     if df.empty:
-        ui_shell.empty_state(vazio, "Nada para mostrar neste filtro.")
+        comp.empty_state(vazio, "Nada para mostrar neste filtro.")
         return
 
-    row = ui_shell.select_row(df, columns, key=f"{prefix}_table_{filtro}")
+    row = comp.select_row(df, columns, key=f"{prefix}_table_{filtro}")
     if row is None:
         st.caption("Selecione uma conta para quitar ou cancelar.")
         return
 
-    st.caption(f"{row['descricao']} · {ui_shell.format_brl(row['valor'])}")
-    if ui_shell.codigo(row["status"]) != "aberto":
+    st.caption(f"{row['descricao']} · {fmt.format_brl(row['valor'])}")
+    if fmt.codigo(row["status"]) != "Aberto":
         st.caption("Esta conta não está aberta.")
         return
 

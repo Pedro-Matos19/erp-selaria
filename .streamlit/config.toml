@@ -1,4 +1,3 @@
-# Tema alinhado ao briefing FRONT do stock-manager (neutro profissional).
 [theme]
 primaryColor = "#1A1A1A"
 backgroundColor = "#FFFFFF"
@@ -11,3 +10,6 @@ toolbarMode = "minimal"
 
 [browser]
 gatherUsageStats = false
+
+[server]
+runOnSave = true

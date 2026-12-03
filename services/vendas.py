@@ -1,5 +1,3 @@
-"""Vendas: rascunho, confirmação com baixa de estoque + contas a receber."""
-
 from __future__ import annotations
 
 from datetime import date, timedelta
@@ -8,10 +6,12 @@ from typing import Any
 from db.connection import get_connection, query_df
 from services.estoque import registrar_movimentacao
 
+TIPOS_VENDA = ["Atacado", "Revenda"]
+
 
 def listar_vendas(status: str | None = None):
     sql = """
-        SELECT v.id, v.numero, v.status, v.data_venda, v.valor_total,
+        SELECT v.id, v.numero, v.tipo_venda, v.status, v.data_venda, v.valor_total,
                c.nome AS cliente, v.observacoes, v.created_at
         FROM vendas v
         JOIN clientes c ON c.id = v.cliente_id
@@ -75,12 +75,15 @@ def _proximo_numero(cur) -> str:
 def criar_venda(
     cliente_id: str,
     itens: list[dict[str, Any]],
+    tipo_venda: str = "Revenda",
     data_venda: date | None = None,
     observacoes: str = "",
     usuario_email: str = "",
 ) -> dict:
     if not itens:
         raise ValueError("Informe ao menos um item")
+    if tipo_venda not in TIPOS_VENDA:
+        raise ValueError(f"Tipo de venda inválido: {tipo_venda}")
     data_venda = data_venda or date.today()
 
     normalizados: list[tuple[Any, float, float]] = []
@@ -106,12 +109,13 @@ def criar_venda(
             cur.execute(
                 """
                 INSERT INTO vendas
-                    (cliente_id, numero, status, data_venda, valor_total, observacoes, usuario_email)
-                VALUES (%s, %s, 'rascunho', %s, %s, %s, %s)
+                    (cliente_id, numero, tipo_venda, status, data_venda, valor_total,
+                     observacoes, usuario_email)
+                VALUES (%s, %s, %s, 'Rascunho', %s, %s, %s, %s)
                 RETURNING id, numero
                 """,
                 (
-                    cliente_id, numero, data_venda, total,
+                    cliente_id, numero, tipo_venda, data_venda, total,
                     observacoes or None, usuario_email or None,
                 ),
             )
@@ -142,7 +146,7 @@ def confirmar_venda(venda_id: str, usuario_email: str = "", dias_vencimento: int
             if not row:
                 raise ValueError("Venda não encontrada")
             _, cliente_id, status, valor_total, numero, data_venda = row
-            if status != "rascunho":
+            if status != "Rascunho":
                 raise ValueError(f"Venda não está em rascunho (status={status})")
 
             cur.execute(
@@ -159,8 +163,8 @@ def confirmar_venda(venda_id: str, usuario_email: str = "", dias_vencimento: int
             for produto_id, qty in itens:
                 registrar_movimentacao(
                     produto_id=str(produto_id),
-                    tipo="saida",
-                    origem="venda",
+                    tipo="Saida",
+                    origem="Venda",
                     quantidade=float(qty),
                     origem_id=str(venda_id),
                     observacao=f"Saída venda {numero}",
@@ -169,7 +173,7 @@ def confirmar_venda(venda_id: str, usuario_email: str = "", dias_vencimento: int
                 )
 
             cur.execute(
-                "UPDATE vendas SET status = 'confirmada', updated_at = NOW() WHERE id = %s",
+                "UPDATE vendas SET status = 'Confirmada', updated_at = NOW() WHERE id = %s",
                 (venda_id,),
             )
 
@@ -178,7 +182,7 @@ def confirmar_venda(venda_id: str, usuario_email: str = "", dias_vencimento: int
                 """
                 INSERT INTO contas_receber
                     (cliente_id, venda_id, descricao, valor, vencimento, status)
-                VALUES (%s, %s, %s, %s, %s, 'aberto')
+                VALUES (%s, %s, %s, %s, %s, 'Aberto')
                 RETURNING id
                 """,
                 (
@@ -202,9 +206,9 @@ def cancelar_venda(venda_id: str) -> None:
             row = cur.fetchone()
             if not row:
                 raise ValueError("Venda não encontrada")
-            if row[0] != "rascunho":
+            if row[0] != "Rascunho":
                 raise ValueError("Só é possível cancelar vendas em rascunho")
             cur.execute(
-                "UPDATE vendas SET status = 'cancelada', updated_at = NOW() WHERE id = %s",
+                "UPDATE vendas SET status = 'Cancelada', updated_at = NOW() WHERE id = %s",
                 (venda_id,),
             )

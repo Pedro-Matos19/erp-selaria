@@ -1,5 +1,3 @@
-"""Camada de acesso ao PostgreSQL (Supabase)."""
-
 from __future__ import annotations
 
 import os
@@ -30,7 +28,6 @@ def _database_url() -> str:
             "nos Secrets do Streamlit Cloud, ou na variável de ambiente DATABASE_URL."
         )
 
-    # Supabase exige SSL; URIs copiadas do painel às vezes omitem sslmode.
     if "sslmode=" not in url.lower():
         sep = "&" if "?" in url else "?"
         url = f"{url}{sep}sslmode=require"

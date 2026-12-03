@@ -1,5 +1,3 @@
-"""Movimentações e consulta de estoque."""
-
 from __future__ import annotations
 
 from typing import Optional
@@ -9,8 +7,8 @@ from db.connection import execute, execute_returning, get_connection, query_df
 
 def listar_saldos(abaixo_minimo: bool = False):
     sql = """
-        SELECT id, nome, categoria, unidade, estoque_atual, estoque_minimo,
-               preco_custo, preco_venda,
+        SELECT id, foto_path, nome, categoria, unidade, estoque_atual, estoque_minimo,
+               preco_custo, preco_atacado, preco_revenda,
                (estoque_atual <= estoque_minimo) AS abaixo_minimo
         FROM produtos
         WHERE ativo = TRUE
@@ -55,15 +53,14 @@ def registrar_movimentacao(
     usuario_email: str = "",
     cur=None,
 ) -> dict:
-    """Registra entrada/saída. Se cur for passado, usa a mesma transação."""
-    if tipo not in ("entrada", "saida"):
+    if tipo not in ("Entrada", "Saida"):
         raise ValueError("Tipo deve ser entrada ou saida")
     if quantidade <= 0:
         raise ValueError("Quantidade deve ser positiva")
 
     def _run(c):
         saldo = _saldo_atual(c, produto_id)
-        if tipo == "saida":
+        if tipo == "Saida":
             if saldo < quantidade:
                 raise ValueError(
                     f"Estoque insuficiente. Disponível: {saldo}, solicitado: {quantidade}"
@@ -117,12 +114,12 @@ def ajuste_manual(
             diff = nova_quantidade - atual
             if diff == 0:
                 return {"saldo_apos": atual, "alterado": False}
-            tipo = "entrada" if diff > 0 else "saida"
+            tipo = "Entrada" if diff > 0 else "Saida"
             qty = abs(diff)
             result = registrar_movimentacao(
                 produto_id=produto_id,
                 tipo=tipo,
-                origem="ajuste_manual",
+                origem="Ajuste_manual",
                 quantidade=qty,
                 observacao=observacao or "Ajuste manual de inventário",
                 usuario_email=usuario_email,

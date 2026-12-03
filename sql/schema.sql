@@ -1,52 +1,51 @@
--- ERP Selaria Horizonte - Schema PostgreSQL (1ª VA)
--- Execute no SQL Editor do Supabase
-
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
--- ENUMs idempotentes (CREATE TYPE não aceita IF NOT EXISTS em versões comuns do PG)
 DO $$ BEGIN
     CREATE TYPE categoria_produto AS ENUM (
-        'sela', 'freio', 'estribo', 'cabecada', 'manta', 'acessorio', 'peca_reparo'
+        'Espora', 'Sela', 'Conjunto', 'Forro', 'Ferragem', 'Loro', 'Luva', 'Cabecada'
     );
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
 
 DO $$ BEGIN
-    CREATE TYPE status_compra AS ENUM ('rascunho', 'confirmada', 'cancelada');
+    CREATE TYPE status_compra AS ENUM ('Rascunho', 'Confirmada', 'Cancelada');
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
 
 DO $$ BEGIN
-    CREATE TYPE status_venda AS ENUM ('rascunho', 'confirmada', 'cancelada');
+    CREATE TYPE status_venda AS ENUM ('Rascunho', 'Confirmada', 'Cancelada');
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
 
 DO $$ BEGIN
-    CREATE TYPE status_os AS ENUM ('aberta', 'em_andamento', 'finalizada', 'cancelada');
+    CREATE TYPE tipo_venda AS ENUM ('Atacado', 'Revenda');
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
 
 DO $$ BEGIN
-    CREATE TYPE tipo_servico AS ENUM ('ajuste', 'conserto', 'reforma', 'outro');
+    CREATE TYPE status_os AS ENUM ('Aberta', 'Em_andamento', 'Finalizada', 'Cancelada');
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
 
 DO $$ BEGIN
-    CREATE TYPE tipo_movimentacao AS ENUM ('entrada', 'saida');
+    CREATE TYPE tipo_servico AS ENUM ('Ajuste', 'Conserto', 'Reforma', 'Outro');
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
 
 DO $$ BEGIN
-    CREATE TYPE origem_movimentacao AS ENUM ('compra', 'venda', 'ordem_servico', 'ajuste_manual');
+    CREATE TYPE tipo_movimentacao AS ENUM ('Entrada', 'Saida');
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
 
 DO $$ BEGIN
-    CREATE TYPE status_financeiro AS ENUM ('aberto', 'pago', 'cancelado');
+    CREATE TYPE origem_movimentacao AS ENUM ('Compra', 'Venda', 'Ordem_servico', 'Ajuste_manual');
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
 
--- ===================== CADASTROS =====================
+DO $$ BEGIN
+    CREATE TYPE status_financeiro AS ENUM ('Aberto', 'Pago', 'Cancelado');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
 CREATE TABLE IF NOT EXISTS usuarios (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -64,7 +63,13 @@ CREATE TABLE IF NOT EXISTS clientes (
     documento       TEXT,
     telefone        TEXT,
     email           TEXT,
-    endereco        TEXT,
+    cep             TEXT,
+    logradouro      TEXT,
+    numero          TEXT,
+    complemento     TEXT,
+    bairro          TEXT,
+    cidade          TEXT,
+    estado          CHAR(2) CHECK (estado IS NULL OR estado ~ '^[A-Z]{2}$'),
     ativo           BOOLEAN NOT NULL DEFAULT TRUE,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -76,7 +81,13 @@ CREATE TABLE IF NOT EXISTS fornecedores (
     documento       TEXT,
     telefone        TEXT,
     email           TEXT,
-    endereco        TEXT,
+    cep             TEXT,
+    logradouro      TEXT,
+    numero          TEXT,
+    complemento     TEXT,
+    bairro          TEXT,
+    cidade          TEXT,
+    estado          CHAR(2) CHECK (estado IS NULL OR estado ~ '^[A-Z]{2}$'),
     ativo           BOOLEAN NOT NULL DEFAULT TRUE,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -88,8 +99,10 @@ CREATE TABLE IF NOT EXISTS produtos (
     categoria       categoria_produto NOT NULL,
     descricao       TEXT,
     unidade         TEXT NOT NULL DEFAULT 'UN',
+    foto_path       TEXT,
     preco_custo     NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (preco_custo >= 0),
-    preco_venda     NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (preco_venda >= 0),
+    preco_atacado   NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (preco_atacado >= 0),
+    preco_revenda   NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (preco_revenda >= 0),
     estoque_atual   NUMERIC(12,3) NOT NULL DEFAULT 0 CHECK (estoque_atual >= 0),
     estoque_minimo  NUMERIC(12,3) NOT NULL DEFAULT 0 CHECK (estoque_minimo >= 0),
     ativo           BOOLEAN NOT NULL DEFAULT TRUE,
@@ -97,13 +110,11 @@ CREATE TABLE IF NOT EXISTS produtos (
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- ===================== COMPRAS =====================
-
 CREATE TABLE IF NOT EXISTS compras (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     fornecedor_id   UUID NOT NULL REFERENCES fornecedores(id),
     numero          TEXT NOT NULL UNIQUE,
-    status          status_compra NOT NULL DEFAULT 'rascunho',
+    status          status_compra NOT NULL DEFAULT 'Rascunho',
     data_compra     DATE NOT NULL DEFAULT CURRENT_DATE,
     valor_total     NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (valor_total >= 0),
     observacoes     TEXT,
@@ -122,13 +133,12 @@ CREATE TABLE IF NOT EXISTS compra_itens (
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- ===================== VENDAS =====================
-
 CREATE TABLE IF NOT EXISTS vendas (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     cliente_id      UUID NOT NULL REFERENCES clientes(id),
     numero          TEXT NOT NULL UNIQUE,
-    status          status_venda NOT NULL DEFAULT 'rascunho',
+    tipo_venda      tipo_venda NOT NULL DEFAULT 'Revenda',
+    status          status_venda NOT NULL DEFAULT 'Rascunho',
     data_venda      DATE NOT NULL DEFAULT CURRENT_DATE,
     valor_total     NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (valor_total >= 0),
     observacoes     TEXT,
@@ -147,15 +157,13 @@ CREATE TABLE IF NOT EXISTS venda_itens (
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- ===================== OPERACIONAL (OS) =====================
-
 CREATE TABLE IF NOT EXISTS ordens_servico (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     cliente_id      UUID NOT NULL REFERENCES clientes(id),
     numero          TEXT NOT NULL UNIQUE,
-    tipo_servico    tipo_servico NOT NULL DEFAULT 'ajuste',
+    tipo_servico    tipo_servico NOT NULL DEFAULT 'Ajuste',
     descricao       TEXT NOT NULL,
-    status          status_os NOT NULL DEFAULT 'aberta',
+    status          status_os NOT NULL DEFAULT 'Aberta',
     data_abertura   DATE NOT NULL DEFAULT CURRENT_DATE,
     data_finalizacao DATE,
     valor_mao_obra  NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (valor_mao_obra >= 0),
@@ -178,8 +186,6 @@ CREATE TABLE IF NOT EXISTS ordem_servico_itens (
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- ===================== ESTOQUE =====================
-
 CREATE TABLE IF NOT EXISTS estoque_movimentacoes (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     produto_id      UUID NOT NULL REFERENCES produtos(id),
@@ -193,8 +199,6 @@ CREATE TABLE IF NOT EXISTS estoque_movimentacoes (
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- ===================== FINANCEIRO =====================
-
 CREATE TABLE IF NOT EXISTS contas_pagar (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     fornecedor_id   UUID REFERENCES fornecedores(id),
@@ -202,13 +206,13 @@ CREATE TABLE IF NOT EXISTS contas_pagar (
     descricao       TEXT NOT NULL,
     valor           NUMERIC(12,2) NOT NULL CHECK (valor >= 0),
     vencimento      DATE NOT NULL,
-    status          status_financeiro NOT NULL DEFAULT 'aberto',
+    status          status_financeiro NOT NULL DEFAULT 'Aberto',
     data_pagamento  DATE,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CHECK (
-        (status = 'pago' AND data_pagamento IS NOT NULL)
-        OR (status <> 'pago')
+        (status = 'Pago' AND data_pagamento IS NOT NULL)
+        OR (status <> 'Pago')
     )
 );
 
@@ -220,17 +224,15 @@ CREATE TABLE IF NOT EXISTS contas_receber (
     descricao       TEXT NOT NULL,
     valor           NUMERIC(12,2) NOT NULL CHECK (valor >= 0),
     vencimento      DATE NOT NULL,
-    status          status_financeiro NOT NULL DEFAULT 'aberto',
+    status          status_financeiro NOT NULL DEFAULT 'Aberto',
     data_recebimento DATE,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CHECK (
-        (status = 'pago' AND data_recebimento IS NOT NULL)
-        OR (status <> 'pago')
+        (status = 'Pago' AND data_recebimento IS NOT NULL)
+        OR (status <> 'Pago')
     )
 );
-
--- ===================== ÍNDICES =====================
 
 CREATE INDEX IF NOT EXISTS idx_compras_fornecedor ON compras(fornecedor_id);
 CREATE INDEX IF NOT EXISTS idx_compras_data ON compras(data_compra);
@@ -258,3 +260,10 @@ CREATE INDEX IF NOT EXISTS idx_cr_venc ON contas_receber(vencimento);
 CREATE INDEX IF NOT EXISTS idx_cr_cliente ON contas_receber(cliente_id);
 CREATE INDEX IF NOT EXISTS idx_cr_venda ON contas_receber(venda_id);
 CREATE INDEX IF NOT EXISTS idx_cr_ordem ON contas_receber(ordem_id);
+
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+VALUES ('product_imgs', 'product_imgs', TRUE, 5242880, ARRAY['image/webp', 'image/jpeg', 'image/png'])
+ON CONFLICT (id) DO UPDATE SET
+    public = EXCLUDED.public,
+    file_size_limit = EXCLUDED.file_size_limit,
+    allowed_mime_types = EXCLUDED.allowed_mime_types;

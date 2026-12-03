@@ -1,50 +1,45 @@
-"""UI — módulo Operacional (ordens de serviço)."""
-
 from __future__ import annotations
 
 import streamlit as st
 
-from modules import ui_shell
-from modules.auth_utils import current_email
 from services import cadastro, operacional
+from ui import componentes as comp, constantes as const, formatacao as fmt
+from ui.auth import current_email
 
 
 def render() -> None:
-    ui_shell.page_header(
-        "Operacional",
-        "Ordens de serviço (ajuste, conserto, reforma) — consome peças e gera receita.",
-    )
+    comp.page_header("Operacional")
 
     top_l, top_r = st.columns([3, 1], vertical_alignment="bottom")
     with top_l:
-        filtro = st.selectbox("Status", ui_shell.STATUS_OS, key="os_status_f")
+        filtro = st.selectbox("Status", const.STATUS_OS, key="os_status_f")
     with top_r:
         if st.button("Nova OS", type="primary", use_container_width=True, key="btn_nova_os"):
             _dialog_nova_os()
 
-    codigo = ui_shell.status_os_codigo(filtro)
+    codigo = const.status_os_codigo(filtro)
     df = operacional.listar_ordens(None if codigo == "todos" else codigo)
     if df.empty:
-        ui_shell.empty_state("Nenhuma ordem de serviço", "Clique em Nova OS para abrir uma ordem.")
+        comp.empty_state("Nenhuma ordem de serviço", "Clique em Nova OS para abrir uma ordem.")
         return
 
-    row = ui_shell.select_row(df, ui_shell.COLS_OS, key=f"os_table_{filtro}")
+    row = comp.select_row(df, const.COLS_OS, key=f"os_table_{filtro}")
     if row is None:
         st.caption("Selecione uma ordem para ver as peças e atualizar o status.")
         return
 
-    status = ui_shell.codigo(row["status"])
-    st.caption(f"{row['numero']} · {row['cliente']} · {ui_shell.legenda(status, 'status')}")
+    status = fmt.codigo(row["status"])
+    st.caption(f"{row['numero']} · {row['cliente']} · {fmt.legenda(status, 'status')}")
     if row.get("descricao"):
         st.write(row["descricao"])
-    ui_shell.show_frame(operacional.itens_ordem(str(row["id"])), ui_shell.COLS_ITEM)
+    comp.show_frame(operacional.itens_ordem(str(row["id"])), const.COLS_ITEM)
 
-    if status not in {"aberta", "em_andamento"}:
+    if status not in {"Aberta", "Em_andamento"}:
         st.caption("Esta ordem não tem ações pendentes.")
         return
 
     c1, c2, c3 = st.columns(3)
-    if status == "aberta" and c1.button("Iniciar OS", key="os_start"):
+    if status == "Aberta" and c1.button("Iniciar OS", key="os_start"):
         try:
             operacional.iniciar_ordem(str(row["id"]))
             st.success("OS em andamento.")
@@ -75,10 +70,10 @@ def _dialog_nova_os() -> None:
         st.warning("Cadastre clientes antes de abrir uma OS.")
         return
 
-    cli_map = ui_shell.mapa_rotulos(
+    cli_map = const.mapa_rotulos(
         [(str(r["nome"]), str(r["id"])) for _, r in clientes.iterrows()]
     )
-    tipos = ui_shell.labels_de(operacional.TIPOS_SERVICO, ui_shell.TIPO_SERVICO_LABEL)
+    tipos = const.labels_de(operacional.TIPOS_SERVICO, const.TIPO_SERVICO_LABEL)
     cliente = st.selectbox("Cliente", list(cli_map.keys()), key="os_cli")
     tipo = st.selectbox("Tipo de serviço", tipos)
     descricao = st.text_area("Descrição do serviço *")
@@ -92,17 +87,17 @@ def _dialog_nova_os() -> None:
     if produtos.empty:
         st.caption("Nenhum produto ativo para lançar como peça.")
     else:
-        prod_map = ui_shell.mapa_rotulos(
+        prod_map = const.mapa_rotulos(
             [
                 (
-                    ui_shell.rotulo_produto(r["nome"], r["estoque_atual"], r.get("unidade")),
+                    fmt.rotulo_produto(r["nome"], r["estoque_atual"], r.get("unidade")),
                     str(r["id"]),
                 )
                 for _, r in produtos.iterrows()
             ]
         )
         prod_nome = {str(r["id"]): str(r["nome"]) for _, r in produtos.iterrows()}
-        prod_preco = {str(r["id"]): float(r["preco_venda"]) for _, r in produtos.iterrows()}
+        prod_preco = {str(r["id"]): float(r["preco_revenda"]) for _, r in produtos.iterrows()}
         c1, c2, c3, c4 = st.columns([3, 1, 1.2, 1.2], vertical_alignment="bottom")
         prod = c1.selectbox("Peça", list(prod_map.keys()), key="os_prod")
         pid = prod_map[prod]
@@ -125,10 +120,10 @@ def _dialog_nova_os() -> None:
             )
             st.rerun(scope="fragment")
 
-    total_pecas = ui_shell.render_linhas("os_pecas", "os", rotulo_total="Peças")
+    total_pecas = comp.render_linhas("os_pecas", "os", rotulo_total="Peças")
     total_os = total_pecas + float(mao_obra)
     st.markdown(
-        f'<p class="sh-total">Total da OS <strong>{ui_shell.format_brl(total_os)}</strong></p>',
+        f'<p class="sh-total">Total da OS <strong>{fmt.format_brl(total_os)}</strong></p>',
         unsafe_allow_html=True,
     )
 
@@ -141,7 +136,7 @@ def _dialog_nova_os() -> None:
                 result = operacional.criar_ordem(
                     cliente_id=cli_map[cliente],
                     descricao=descricao,
-                    tipo_servico=ui_shell.codigo_de(tipo, ui_shell.TIPO_SERVICO_LABEL),
+                    tipo_servico=const.codigo_de(tipo, const.TIPO_SERVICO_LABEL),
                     valor_mao_obra=mao_obra,
                     pecas=st.session_state.os_pecas,
                     observacoes=obs,
@@ -149,7 +144,7 @@ def _dialog_nova_os() -> None:
                 )
                 st.session_state.os_pecas = []
                 st.success(
-                    f"OS {result['numero']} aberta. Total {ui_shell.format_brl(result['valor_total'])}."
+                    f"OS {result['numero']} aberta. Total {fmt.format_brl(result['valor_total'])}."
                 )
                 st.rerun()
             except Exception as e:

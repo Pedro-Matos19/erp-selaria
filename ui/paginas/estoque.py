@@ -1,19 +1,14 @@
-"""UI — módulo de Estoque."""
-
 from __future__ import annotations
 
 import streamlit as st
 
-from modules import ui_shell
-from modules.auth_utils import current_email
 from services import cadastro, estoque
+from ui import componentes as comp, constantes as const, formatacao as fmt
+from ui.auth import current_email
 
 
 def render() -> None:
-    ui_shell.page_header(
-        "Estoque",
-        "Saldos, histórico imutável e ajustes manuais de inventário.",
-    )
+    comp.page_header("Estoque")
 
     tab_saldo, tab_hist = st.tabs(["Saldos", "Histórico"])
 
@@ -21,10 +16,10 @@ def render() -> None:
         apenas_min = st.checkbox("Somente abaixo do mínimo")
         df = estoque.listar_saldos(abaixo_minimo=apenas_min)
         if df.empty:
-            ui_shell.empty_state("Sem saldos", "Cadastre produtos ou confirme compras.")
+            comp.empty_state("Sem saldos", "Cadastre produtos ou confirme compras.")
         else:
-            row = ui_shell.select_row(df, ui_shell.COLS_SALDO, key=f"est_table_{apenas_min}")
-            if not apenas_min and (df["abaixo_minimo"] == True).any():  # noqa: E712
+            row = comp.select_row(df, const.COLS_SALDO, key=f"est_table_{apenas_min}")
+            if not apenas_min and df["abaixo_minimo"].eq(True).any():
                 st.warning("Há produtos abaixo do estoque mínimo.")
             if row is None:
                 st.caption("Selecione um produto para ajustar o saldo.")
@@ -35,21 +30,21 @@ def render() -> None:
         produtos = cadastro.listar_produtos(apenas_ativos=False)
         opcoes = {"Todos": None}
         if not produtos.empty:
-            opcoes.update(ui_shell.mapa_rotulos(
+            opcoes.update(const.mapa_rotulos(
                 [(str(r["nome"]), str(r["id"])) for _, r in produtos.iterrows()]
             ))
         escolha = st.selectbox("Produto", list(opcoes.keys()))
         hist = estoque.historico(produto_id=opcoes[escolha])
         if hist.empty:
-            ui_shell.empty_state("Sem movimentações", "Confirme uma compra, uma venda ou um ajuste.")
+            comp.empty_state("Sem movimentações", "Confirme uma compra, uma venda ou um ajuste.")
         else:
-            ui_shell.show_frame(hist, ui_shell.COLS_HIST)
+            comp.show_frame(hist, const.COLS_HIST)
 
 
 @st.dialog("Ajuste manual de estoque", width="large")
 def _dialog_ajuste(pid: str, nome: str, atual: float) -> None:
     st.write(f"**{nome}**")
-    st.caption(f"Saldo atual: {ui_shell.format_qty(atual)}")
+    st.caption(f"Saldo atual: {fmt.format_qty(atual)}")
     novo = st.number_input("Novo saldo", min_value=0.0, value=atual, step=1.0)
     obs = st.text_input("Motivo do ajuste *")
     col_a, col_b = st.columns(2)
@@ -60,7 +55,7 @@ def _dialog_ajuste(pid: str, nome: str, atual: float) -> None:
             try:
                 result = estoque.ajuste_manual(pid, novo, obs, usuario_email=current_email())
                 if result.get("alterado"):
-                    st.success(f"Saldo atualizado para {ui_shell.format_qty(result['saldo_apos'])}.")
+                    st.success(f"Saldo atualizado para {fmt.format_qty(result['saldo_apos'])}.")
                 else:
                     st.info("Saldo inalterado.")
                 st.rerun()

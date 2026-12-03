@@ -1,5 +1,3 @@
-"""Contas a pagar/receber e consolidação financeira."""
-
 from __future__ import annotations
 
 from datetime import date
@@ -48,8 +46,8 @@ def pagar_conta(conta_id: str, data_pagamento: date | None = None) -> None:
     n = execute(
         """
         UPDATE contas_pagar
-        SET status = 'pago', data_pagamento = %s, updated_at = NOW()
-        WHERE id = %s AND status = 'aberto'
+        SET status = 'Pago', data_pagamento = %s, updated_at = NOW()
+        WHERE id = %s AND status = 'Aberto'
         """,
         (data_pagamento, conta_id),
     )
@@ -62,8 +60,8 @@ def receber_conta(conta_id: str, data_recebimento: date | None = None) -> None:
     n = execute(
         """
         UPDATE contas_receber
-        SET status = 'pago', data_recebimento = %s, updated_at = NOW()
-        WHERE id = %s AND status = 'aberto'
+        SET status = 'Pago', data_recebimento = %s, updated_at = NOW()
+        WHERE id = %s AND status = 'Aberto'
         """,
         (data_recebimento, conta_id),
     )
@@ -75,8 +73,8 @@ def cancelar_conta_pagar(conta_id: str) -> None:
     n = execute(
         """
         UPDATE contas_pagar
-        SET status = 'cancelado', updated_at = NOW()
-        WHERE id = %s AND status = 'aberto'
+        SET status = 'Cancelado', updated_at = NOW()
+        WHERE id = %s AND status = 'Aberto'
         """,
         (conta_id,),
     )
@@ -88,8 +86,8 @@ def cancelar_conta_receber(conta_id: str) -> None:
     n = execute(
         """
         UPDATE contas_receber
-        SET status = 'cancelado', updated_at = NOW()
-        WHERE id = %s AND status = 'aberto'
+        SET status = 'Cancelado', updated_at = NOW()
+        WHERE id = %s AND status = 'Aberto'
         """,
         (conta_id,),
     )
@@ -101,17 +99,17 @@ def resumo_financeiro() -> dict:
     df = query_df(
         """
         SELECT
-          (SELECT COALESCE(SUM(valor),0) FROM contas_pagar WHERE status = 'aberto') AS a_pagar,
-          (SELECT COALESCE(SUM(valor),0) FROM contas_receber WHERE status = 'aberto') AS a_receber,
+          (SELECT COALESCE(SUM(valor),0) FROM contas_pagar WHERE status = 'Aberto') AS a_pagar,
+          (SELECT COALESCE(SUM(valor),0) FROM contas_receber WHERE status = 'Aberto') AS a_receber,
           (SELECT COALESCE(SUM(valor),0) FROM contas_pagar
-             WHERE status = 'pago' AND data_pagamento >= date_trunc('month', CURRENT_DATE)) AS pago_mes,
+             WHERE status = 'Pago' AND data_pagamento >= date_trunc('month', CURRENT_DATE)) AS pago_mes,
           (SELECT COALESCE(SUM(valor),0) FROM contas_receber
-             WHERE status = 'pago' AND data_recebimento >= date_trunc('month', CURRENT_DATE)) AS recebido_mes,
-          (SELECT COALESCE(SUM(valor_total),0) FROM vendas WHERE status = 'confirmada'
+             WHERE status = 'Pago' AND data_recebimento >= date_trunc('month', CURRENT_DATE)) AS recebido_mes,
+          (SELECT COALESCE(SUM(valor_total),0) FROM vendas WHERE status = 'Confirmada'
              AND data_venda >= date_trunc('month', CURRENT_DATE)) AS vendas_mes,
-          (SELECT COALESCE(SUM(valor_total),0) FROM compras WHERE status = 'confirmada'
+          (SELECT COALESCE(SUM(valor_total),0) FROM compras WHERE status = 'Confirmada'
              AND data_compra >= date_trunc('month', CURRENT_DATE)) AS compras_mes,
-          (SELECT COALESCE(SUM(valor_total),0) FROM ordens_servico WHERE status = 'finalizada'
+          (SELECT COALESCE(SUM(valor_total),0) FROM ordens_servico WHERE status = 'Finalizada'
              AND data_finalizacao >= date_trunc('month', CURRENT_DATE)) AS servicos_mes
         """
     )

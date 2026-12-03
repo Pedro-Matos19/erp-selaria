@@ -1,5 +1,3 @@
-"""CRUD de clientes, fornecedores e produtos."""
-
 from __future__ import annotations
 
 from typing import Any, Optional
@@ -7,7 +5,45 @@ from typing import Any, Optional
 from db.connection import execute, execute_returning, query_df
 
 
-# ---------- Clientes ----------
+ENDERECO_CAMPOS = ("cep", "logradouro", "numero", "complemento", "bairro", "cidade", "estado")
+_PESSOA_CAMPOS = ("nome", "documento", "telefone", "email") + ENDERECO_CAMPOS
+
+
+def _limpar(valor: Any) -> Any:
+    if isinstance(valor, str):
+        valor = valor.strip()
+        return valor or None
+    return valor
+
+
+def _normalizar_pessoa(dados: dict[str, Any]) -> dict[str, Any]:
+    cols = {k: _limpar(v) for k, v in dados.items() if k in _PESSOA_CAMPOS or k == "ativo"}
+    if cols.get("estado"):
+        cols["estado"] = str(cols["estado"]).upper()
+    return cols
+
+
+def _inserir_pessoa(tabela: str, nome: str, **dados: Any) -> dict:
+    cols = _normalizar_pessoa({**dados, "nome": nome})
+    nomes = ", ".join(cols)
+    marcadores = ", ".join(["%s"] * len(cols))
+    return execute_returning(
+        f"INSERT INTO {tabela} ({nomes}) VALUES ({marcadores}) RETURNING *",
+        list(cols.values()),
+    )
+
+
+def _atualizar_pessoa(tabela: str, registro_id: str, **fields: Any) -> None:
+    cols = _normalizar_pessoa(fields)
+    if not cols:
+        return
+    sets = ", ".join(f"{k} = %s" for k in cols)
+    params = list(cols.values()) + [registro_id]
+    execute(
+        f"UPDATE {tabela} SET {sets}, updated_at = NOW() WHERE id = %s",
+        params,
+    )
+
 
 def listar_clientes(apenas_ativos: bool = True):
     sql = "SELECT * FROM clientes"
@@ -17,36 +53,17 @@ def listar_clientes(apenas_ativos: bool = True):
     return query_df(sql)
 
 
-def criar_cliente(nome: str, documento: str = "", telefone: str = "",
-                  email: str = "", endereco: str = "") -> dict:
-    return execute_returning(
-        """
-        INSERT INTO clientes (nome, documento, telefone, email, endereco)
-        VALUES (%s, %s, %s, %s, %s)
-        RETURNING *
-        """,
-        (nome, documento or None, telefone or None, email or None, endereco or None),
-    )
+def criar_cliente(nome: str, **dados: Any) -> dict:
+    return _inserir_pessoa("clientes", nome, **dados)
 
 
 def atualizar_cliente(cliente_id: str, **fields: Any) -> None:
-    allowed = {"nome", "documento", "telefone", "email", "endereco", "ativo"}
-    cols = {k: v for k, v in fields.items() if k in allowed}
-    if not cols:
-        return
-    sets = ", ".join(f"{k} = %s" for k in cols)
-    params = list(cols.values()) + [cliente_id]
-    execute(
-        f"UPDATE clientes SET {sets}, updated_at = NOW() WHERE id = %s",
-        params,
-    )
+    _atualizar_pessoa("clientes", cliente_id, **fields)
 
 
 def inativar_cliente(cliente_id: str) -> None:
     atualizar_cliente(cliente_id, ativo=False)
 
-
-# ---------- Fornecedores ----------
 
 def listar_fornecedores(apenas_ativos: bool = True):
     sql = "SELECT * FROM fornecedores"
@@ -56,39 +73,20 @@ def listar_fornecedores(apenas_ativos: bool = True):
     return query_df(sql)
 
 
-def criar_fornecedor(nome: str, documento: str = "", telefone: str = "",
-                     email: str = "", endereco: str = "") -> dict:
-    return execute_returning(
-        """
-        INSERT INTO fornecedores (nome, documento, telefone, email, endereco)
-        VALUES (%s, %s, %s, %s, %s)
-        RETURNING *
-        """,
-        (nome, documento or None, telefone or None, email or None, endereco or None),
-    )
+def criar_fornecedor(nome: str, **dados: Any) -> dict:
+    return _inserir_pessoa("fornecedores", nome, **dados)
 
 
 def atualizar_fornecedor(fornecedor_id: str, **fields: Any) -> None:
-    allowed = {"nome", "documento", "telefone", "email", "endereco", "ativo"}
-    cols = {k: v for k, v in fields.items() if k in allowed}
-    if not cols:
-        return
-    sets = ", ".join(f"{k} = %s" for k in cols)
-    params = list(cols.values()) + [fornecedor_id]
-    execute(
-        f"UPDATE fornecedores SET {sets}, updated_at = NOW() WHERE id = %s",
-        params,
-    )
+    _atualizar_pessoa("fornecedores", fornecedor_id, **fields)
 
 
 def inativar_fornecedor(fornecedor_id: str) -> None:
     atualizar_fornecedor(fornecedor_id, ativo=False)
 
 
-# ---------- Produtos ----------
-
 CATEGORIAS = [
-    "sela", "freio", "estribo", "cabecada", "manta", "acessorio", "peca_reparo"
+    "Espora", "Sela", "Conjunto", "Forro", "Ferragem", "Loro", "Luva", "Cabecada"
 ]
 
 
@@ -110,7 +108,8 @@ def criar_produto(
     descricao: str = "",
     unidade: str = "UN",
     preco_custo: float = 0,
-    preco_venda: float = 0,
+    preco_atacado: float = 0,
+    preco_revenda: float = 0,
     estoque_atual: float = 0,
     estoque_minimo: float = 0,
 ) -> dict:
@@ -119,14 +118,14 @@ def criar_produto(
     return execute_returning(
         """
         INSERT INTO produtos
-            (nome, categoria, descricao, unidade, preco_custo, preco_venda,
-             estoque_atual, estoque_minimo)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+            (nome, categoria, descricao, unidade, preco_custo, preco_atacado,
+             preco_revenda, estoque_atual, estoque_minimo)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
         RETURNING *
         """,
         (
             nome, categoria, descricao or None, unidade,
-            preco_custo, preco_venda, estoque_atual, estoque_minimo,
+            preco_custo, preco_atacado, preco_revenda, estoque_atual, estoque_minimo,
         ),
     )
 
@@ -134,7 +133,8 @@ def criar_produto(
 def atualizar_produto(produto_id: str, **fields: Any) -> None:
     allowed = {
         "nome", "categoria", "descricao", "unidade",
-        "preco_custo", "preco_venda", "estoque_minimo", "ativo",
+        "preco_custo", "preco_atacado", "preco_revenda", "estoque_minimo", "ativo",
+        "foto_path",
     }
     cols = {k: v for k, v in fields.items() if k in allowed}
     if not cols:

@@ -116,8 +116,16 @@ erp-selaria/
   requirements.txt
   db/                 # Conexão PostgreSQL
   services/           # Regras de negócio integradas
-  modules/            # Telas Streamlit
-  sql/                # schema.sql + seed.sql
+  ui/                 # Interface Streamlit
+    paginas/          # Uma tela por módulo (inicio, cadastro, compras...)
+    componentes.py    # Cabeçalho, navegação, tabelas, cards
+    constantes.py     # Rótulos, status e colunas das listagens
+    formatacao.py     # Moeda, quantidade e datas
+    estilos.py        # CSS e loader de página
+    auth.py           # Login Google
+  scripts/            # Keep-alive do Supabase e envio de fotos
+  sql/                # schema.sql, seed.sql, reset.sql
+    migracoes/        # Alterações incrementais do banco
   docs/               # Documentação 1ª VA
   .streamlit/         # Tema + secrets.toml.example
 ```

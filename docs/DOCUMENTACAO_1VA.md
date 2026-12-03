@@ -154,17 +154,19 @@ Cancelamento de compra/venda só é permitido em **rascunho** (sem efeito em est
 ```
 erp-selaria/
   app.py                 # Entrada Streamlit: navegação e shell da aplicação
-  modules/               # Camada de apresentação (UI por módulo)
+  ui/                    # Camada de apresentação
+    paginas/             # Uma tela por módulo
+    componentes.py       # Componentes visuais compartilhados
   services/              # Regras de negócio e orquestração multi-módulo
   db/                    # Acesso a dados (psycopg2 + connection pool simples)
-  sql/                   # Schema (DDL) e seed
+  sql/                   # Schema (DDL), seed e migracoes/
   docs/                  # Documentação da 1ª VA
   .streamlit/            # Tema e exemplo de secrets
 ```
 
 **Separação de responsabilidades**
 
-- `modules/` — formulários e listagens Streamlit; sem SQL de negócio.
+- `ui/` — formulários e listagens Streamlit; sem SQL de negócio.
 - `services/` — validações, confirmações e integrações entre estoque e financeiro.
 - `db/` — conexão PostgreSQL/Supabase e helpers de query.
 

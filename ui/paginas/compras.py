@@ -1,45 +1,40 @@
-"""UI — módulo de Compras."""
-
 from __future__ import annotations
 
 from datetime import date
 
 import streamlit as st
 
-from modules import ui_shell
-from modules.auth_utils import current_email
 from services import cadastro, compras
+from ui import componentes as comp, constantes as const, formatacao as fmt
+from ui.auth import current_email
 
 
 def render() -> None:
-    ui_shell.page_header(
-        "Compras",
-        "Aquisições → entrada de estoque e contas a pagar na confirmação.",
-    )
+    comp.page_header("Compras")
 
     top_l, top_r = st.columns([3, 1], vertical_alignment="bottom")
     with top_l:
-        filtro = st.selectbox("Status", ui_shell.STATUS_MOV, key="cp_status_f")
+        filtro = st.selectbox("Status", const.STATUS_MOV, key="cp_status_f")
     with top_r:
         if st.button("Nova compra", type="primary", use_container_width=True, key="btn_nova_compra"):
             _dialog_nova_compra()
 
-    codigo = ui_shell.status_mov_codigo(filtro)
+    codigo = const.status_mov_codigo(filtro)
     df = compras.listar_compras(None if codigo == "todos" else codigo)
     if df.empty:
-        ui_shell.empty_state("Nenhuma compra", "Clique em Nova compra para registrar uma aquisição.")
+        comp.empty_state("Nenhuma compra", "Clique em Nova compra para registrar uma aquisição.")
         return
 
-    row = ui_shell.select_row(df, ui_shell.COLS_COMPRA, key=f"cp_table_{filtro}")
+    row = comp.select_row(df, const.COLS_COMPRA, key=f"cp_table_{filtro}")
     if row is None:
         st.caption("Selecione uma compra para ver os itens e confirmar o rascunho.")
         return
 
     st.caption(f"{row['numero']} · {row['fornecedor']}")
-    ui_shell.show_frame(compras.itens_compra(str(row["id"])), ui_shell.COLS_ITEM)
+    comp.show_frame(compras.itens_compra(str(row["id"])), const.COLS_ITEM)
 
-    if ui_shell.codigo(row["status"]) != "rascunho":
-        st.caption(f"Compra {ui_shell.legenda(row['status'], 'status').lower()}.")
+    if fmt.codigo(row["status"]) != "Rascunho":
+        st.caption(f"Compra {fmt.legenda(row['status'], 'status').lower()}.")
         return
 
     c1, c2, _ = st.columns([1, 1, 2])
@@ -67,12 +62,12 @@ def _dialog_nova_compra() -> None:
         st.warning("Cadastre fornecedores e produtos antes de registrar compras.")
         return
 
-    forn_map = ui_shell.mapa_rotulos(
+    forn_map = const.mapa_rotulos(
         [(str(r["nome"]), str(r["id"])) for _, r in fornecedores.iterrows()]
     )
-    prod_map = ui_shell.mapa_rotulos(
+    prod_map = const.mapa_rotulos(
         [
-            (ui_shell.rotulo_produto(r["nome"], r["estoque_atual"], r.get("unidade")), str(r["id"]))
+            (fmt.rotulo_produto(r["nome"], r["estoque_atual"], r.get("unidade")), str(r["id"]))
             for _, r in produtos.iterrows()
         ]
     )
@@ -110,7 +105,7 @@ def _dialog_nova_compra() -> None:
         st.rerun(scope="fragment")
 
     itens = st.session_state.compra_itens
-    ui_shell.render_linhas("compra_itens", "cp")
+    comp.render_linhas("compra_itens", "cp")
 
     col_a, col_b, col_c = st.columns(3)
     if col_a.button("Limpar itens", disabled=not itens, key="cp_clear"):

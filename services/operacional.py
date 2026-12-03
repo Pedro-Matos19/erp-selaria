@@ -1,5 +1,3 @@
-"""Ordens de serviço: ajuste/conserto de selas e arreios."""
-
 from __future__ import annotations
 
 from datetime import date, timedelta
@@ -9,7 +7,7 @@ from db.connection import get_connection, query_df
 from services.estoque import registrar_movimentacao
 
 
-TIPOS_SERVICO = ["ajuste", "conserto", "reforma", "outro"]
+TIPOS_SERVICO = ["Ajuste", "Conserto", "Reforma", "Outro"]
 
 
 def listar_ordens(status: str | None = None):
@@ -79,7 +77,7 @@ def _proximo_numero(cur) -> str:
 def criar_ordem(
     cliente_id: str,
     descricao: str,
-    tipo_servico: str = "ajuste",
+    tipo_servico: str = "Ajuste",
     valor_mao_obra: float = 0,
     pecas: list[dict[str, Any]] | None = None,
     observacoes: str = "",
@@ -120,7 +118,7 @@ def criar_ordem(
                 INSERT INTO ordens_servico
                     (cliente_id, numero, tipo_servico, descricao, status,
                      valor_mao_obra, valor_pecas, valor_total, observacoes, usuario_email)
-                VALUES (%s, %s, %s, %s, 'aberta', %s, %s, %s, %s, %s)
+                VALUES (%s, %s, %s, %s, 'Aberta', %s, %s, %s, %s, %s)
                 RETURNING id, numero
                 """,
                 (
@@ -155,16 +153,15 @@ def iniciar_ordem(ordem_id: str) -> None:
             row = cur.fetchone()
             if not row:
                 raise ValueError("OS não encontrada")
-            if row[0] != "aberta":
+            if row[0] != "Aberta":
                 raise ValueError("Só OS aberta pode iniciar")
             cur.execute(
-                "UPDATE ordens_servico SET status = 'em_andamento', updated_at = NOW() WHERE id = %s",
+                "UPDATE ordens_servico SET status = 'Em_andamento', updated_at = NOW() WHERE id = %s",
                 (ordem_id,),
             )
 
 
 def finalizar_ordem(ordem_id: str, usuario_email: str = "", dias_vencimento: int = 10) -> dict:
-    """Finaliza OS: consome peças do estoque e gera conta a receber."""
     with get_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -178,7 +175,7 @@ def finalizar_ordem(ordem_id: str, usuario_email: str = "", dias_vencimento: int
             if not row:
                 raise ValueError("OS não encontrada")
             _, cliente_id, status, valor_total, numero = row
-            if status not in ("aberta", "em_andamento"):
+            if status not in ("Aberta", "Em_andamento"):
                 raise ValueError(f"OS não pode ser finalizada (status={status})")
 
             cur.execute(
@@ -192,8 +189,8 @@ def finalizar_ordem(ordem_id: str, usuario_email: str = "", dias_vencimento: int
             for produto_id, qty in itens:
                 registrar_movimentacao(
                     produto_id=str(produto_id),
-                    tipo="saida",
-                    origem="ordem_servico",
+                    tipo="Saida",
+                    origem="Ordem_servico",
                     quantidade=float(qty),
                     origem_id=str(ordem_id),
                     observacao=f"Consumo {numero}",
@@ -204,7 +201,7 @@ def finalizar_ordem(ordem_id: str, usuario_email: str = "", dias_vencimento: int
             cur.execute(
                 """
                 UPDATE ordens_servico
-                SET status = 'finalizada', data_finalizacao = CURRENT_DATE, updated_at = NOW()
+                SET status = 'Finalizada', data_finalizacao = CURRENT_DATE, updated_at = NOW()
                 WHERE id = %s
                 """,
                 (ordem_id,),
@@ -215,7 +212,7 @@ def finalizar_ordem(ordem_id: str, usuario_email: str = "", dias_vencimento: int
                 """
                 INSERT INTO contas_receber
                     (cliente_id, ordem_id, descricao, valor, vencimento, status)
-                VALUES (%s, %s, %s, %s, %s, 'aberto')
+                VALUES (%s, %s, %s, %s, %s, 'Aberto')
                 RETURNING id
                 """,
                 (
@@ -239,9 +236,9 @@ def cancelar_ordem(ordem_id: str) -> None:
             row = cur.fetchone()
             if not row:
                 raise ValueError("OS não encontrada")
-            if row[0] in ("finalizada", "cancelada"):
+            if row[0] in ("Finalizada", "Cancelada"):
                 raise ValueError(f"OS {row[0]} não pode ser cancelada")
             cur.execute(
-                "UPDATE ordens_servico SET status = 'cancelada', updated_at = NOW() WHERE id = %s",
+                "UPDATE ordens_servico SET status = 'Cancelada', updated_at = NOW() WHERE id = %s",
                 (ordem_id,),
             )
