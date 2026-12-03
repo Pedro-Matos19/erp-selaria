@@ -83,7 +83,7 @@ def _dialog_nova_os() -> None:
     if "os_pecas" not in st.session_state:
         st.session_state.os_pecas = []
 
-    st.markdown("**Peças**")
+    comp.section_title("Peças")
     if produtos.empty:
         st.caption("Nenhum produto ativo para lançar como peça.")
     else:

@@ -14,7 +14,7 @@ from ui.paginas import (
 )
 
 st.set_page_config(
-    page_title="Selaria Dois Irmãos ERP",
+    page_title="Selaria Horizonte",
     page_icon="🐴",
     layout="wide",
     initial_sidebar_state="expanded",

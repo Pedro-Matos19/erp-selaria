@@ -18,7 +18,9 @@ def render() -> None:
         if df.empty:
             comp.empty_state("Sem saldos", "Cadastre produtos ou confirme compras.")
         else:
-            row = comp.select_row(df, const.COLS_SALDO, key=f"est_table_{apenas_min}")
+            # 35px por linha + cabeçalho; mostra tudo sem rolagem interna até ~20 linhas
+            altura = min(35 * (len(df) + 1) + 3, 738)
+            row = comp.select_row(df, const.COLS_SALDO, key=f"est_table_{apenas_min}", height=altura)
             if not apenas_min and df["abaixo_minimo"].eq(True).any():
                 st.warning("Há produtos abaixo do estoque mínimo.")
             if row is None:

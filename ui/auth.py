@@ -17,8 +17,7 @@ def auth_configured() -> bool:
 def require_login() -> dict | None:
     if not auth_configured():
         user = {
-            "email": "dev@selaria.local",
-            "name": "Desenvolvedor Local",
+            "email": "selaria@gmail.com",
         }
         st.session_state["user"] = user
         return user

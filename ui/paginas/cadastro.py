@@ -30,7 +30,7 @@ def _campos_endereco(row=None) -> dict[str, str]:
     def atual(campo: str) -> str:
         return fmt.texto(row.get(campo)) if row is not None else ""
 
-    st.markdown("**Endereço**")
+    comp.section_title("Endereço")
     c1, c2, c3 = st.columns([1.2, 3, 1])
     cep = c1.text_input("CEP", value=atual("cep"))
     logradouro = c2.text_input("Logradouro (rua, avenida...)", value=atual("logradouro"))

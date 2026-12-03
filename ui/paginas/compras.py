@@ -81,7 +81,7 @@ def _dialog_nova_compra() -> None:
     data_c = st.date_input("Data da compra", value=date.today(), format="DD/MM/YYYY")
     obs = st.text_input("Observações")
 
-    st.markdown("**Itens**")
+    comp.section_title("Itens")
     c1, c2, c3, c4 = st.columns([3, 1, 1.2, 1.2], vertical_alignment="bottom")
     prod = c1.selectbox("Produto", list(prod_map.keys()), key="cp_prod")
     pid = prod_map[prod]

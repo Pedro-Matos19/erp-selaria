@@ -1,9 +1,31 @@
 [theme]
-primaryColor = "#1A1A1A"
-backgroundColor = "#FFFFFF"
-secondaryBackgroundColor = "#F5F5F5"
-textColor = "#171717"
-font = "sans serif"
+base = "dark"
+primaryColor = "#B4692C"
+backgroundColor = "#0D1320"
+secondaryBackgroundColor = "#1A2334"
+textColor = "#E7EBF2"
+linkColor = "#E3A86C"
+borderColor = "#253247"
+dataframeBorderColor = "#1F2A3C"
+dataframeHeaderBackgroundColor = "#151D2C"
+dataframeHeaderTextColor = "#A9B4C7"
+showWidgetBorder = true
+baseRadius = "0.5rem"
+buttonRadius = "0.5rem"
+redColor = "#F07C72"
+orangeColor = "#E39A4C"
+yellowColor = "#E2BC5E"
+greenColor = "#7DBF73"
+font = "'IBM Plex Sans':https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap, sans-serif"
+headingFont = "'Zilla Slab':https://fonts.googleapis.com/css2?family=Zilla+Slab:wght@500;600;700&display=swap, serif"
+metricValueFontWeight = 600
+
+[theme.sidebar]
+backgroundColor = "#080C15"
+secondaryBackgroundColor = "#141C2B"
+textColor = "#D5DCE7"
+primaryColor = "#C9A24A"
+borderColor = "#1C2536"
 
 [client]
 toolbarMode = "minimal"
