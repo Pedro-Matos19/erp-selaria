@@ -25,45 +25,60 @@ def render() -> None:
 
     row = comp.select_row(df, const.COLS_OS, key=f"os_table_{filtro}")
     if row is None:
-        st.caption("Selecione uma ordem para ver as peças e atualizar o status.")
+        st.caption("Selecione uma ordem para ver as peças, editar ou atualizar o status.")
         return
 
     status = fmt.codigo(row["status"])
     st.caption(f"{row['numero']} · {row['cliente']} · {fmt.legenda(status, 'status')}")
     if row.get("descricao"):
         st.write(row["descricao"])
-    comp.show_frame(operacional.itens_ordem(str(row["id"])), const.COLS_ITEM)
+    pecas = operacional.itens_ordem(str(row["id"]))
+    comp.show_frame(pecas, const.COLS_ITEM)
 
     if status not in {"Aberta", "Em_andamento"}:
         st.caption("Esta ordem não tem ações pendentes.")
         return
 
-    c1, c2, c3 = st.columns(3)
-    if status == "Aberta" and c1.button("Iniciar OS", key="os_start"):
+    c1, c2, c3, c4 = st.columns(4)
+    if c1.button("Editar OS", key="os_edit", use_container_width=True):
+        st.session_state.os_edit_pecas = comp.itens_para_estado(pecas)
+        _dialog_editar_os(row)
+    if status == "Aberta" and c2.button("Iniciar OS", key="os_start", use_container_width=True):
         try:
             operacional.iniciar_ordem(str(row["id"]))
-            st.success("OS em andamento.")
-            st.rerun()
+            comp.sucesso_e_recarregar(f"OS {row['numero']} em andamento.")
         except Exception as e:
-            st.error(str(e))
-    if c2.button("Finalizar OS", type="primary", key="os_finish"):
+            comp.erro(e)
+    if c3.button("Finalizar OS", type="primary", key="os_finish", use_container_width=True):
         try:
             result = operacional.finalizar_ordem(str(row["id"]), usuario_email=current_email())
-            st.success(f"OS {result['numero']} finalizada. Peças consumidas e conta a receber gerada.")
-            st.rerun()
+            extra = " e conta a receber gerada" if result.get("conta_receber_id") else ""
+            comp.sucesso_e_recarregar(f"OS {result['numero']} finalizada. Peças consumidas{extra}.")
         except Exception as e:
-            st.error(str(e))
-    if c3.button("Cancelar OS", key="os_cancel"):
+            comp.erro(e)
+    if c4.button("Cancelar OS", key="os_cancel", use_container_width=True):
         try:
             operacional.cancelar_ordem(str(row["id"]))
-            st.warning("OS cancelada.")
-            st.rerun()
+            comp.sucesso_e_recarregar(f"OS {row['numero']} cancelada.", "aviso")
         except Exception as e:
-            st.error(str(e))
+            comp.erro(e)
 
 
 @st.dialog("Nova ordem de serviço", width="large")
 def _dialog_nova_os() -> None:
+    _form_os(None)
+
+
+@st.dialog("Editar ordem de serviço", width="large")
+def _dialog_editar_os(ordem) -> None:
+    _form_os(ordem)
+
+
+def _form_os(ordem) -> None:
+    editando = ordem is not None
+    state_key = "os_edit_pecas" if editando else "os_pecas"
+    kp = f"ose_{ordem['id']}" if editando else "os"
+
     clientes = cadastro.listar_clientes()
     produtos = cadastro.listar_produtos()
     if clientes.empty:
@@ -73,54 +88,57 @@ def _dialog_nova_os() -> None:
     cli_map = const.mapa_rotulos(
         [(str(r["nome"]), str(r["id"])) for _, r in clientes.iterrows()]
     )
+    if editando:
+        cli_map = comp.incluir_atual(
+            cli_map, ordem["cliente_id"], ordem.get("cliente"), "O cliente"
+        )
     tipos = const.labels_de(operacional.TIPOS_SERVICO, const.TIPO_SERVICO_LABEL)
-    cliente = st.selectbox("Cliente", list(cli_map.keys()), key="os_cli")
-    tipo = st.selectbox("Tipo de serviço", tipos)
-    descricao = st.text_area("Descrição do serviço *")
-    mao_obra = st.number_input("Mão de obra", min_value=0.0, step=10.0)
-    obs = st.text_input("Observações", key="os_obs")
+    tipo_atual = (
+        const.TIPO_SERVICO_LABEL.get(fmt.texto(ordem["tipo_servico"]), "") if editando else ""
+    )
 
-    if "os_pecas" not in st.session_state:
-        st.session_state.os_pecas = []
+    if editando:
+        st.caption(f"OS {ordem['numero']}")
+    cliente = st.selectbox(
+        "Cliente",
+        list(cli_map.keys()),
+        index=comp.indice_de(cli_map, ordem["cliente_id"]) if editando else 0,
+        key=f"{kp}_cli",
+    )
+    tipo = st.selectbox(
+        "Tipo de serviço",
+        tipos,
+        index=tipos.index(tipo_atual) if tipo_atual in tipos else 0,
+        key=f"{kp}_tipo",
+    )
+    descricao = st.text_area(
+        "Descrição do serviço *",
+        value=fmt.texto(ordem.get("descricao")) if editando else "",
+        key=f"{kp}_desc",
+    )
+    mao_obra = st.number_input(
+        "Mão de obra",
+        min_value=0.0,
+        value=float(ordem["valor_mao_obra"]) if editando else 0.0,
+        step=10.0,
+        key=f"{kp}_mao",
+    )
+    obs = st.text_input(
+        "Observações",
+        value=fmt.texto(ordem.get("observacoes")) if editando else "",
+        key=f"{kp}_obs",
+    )
+
+    st.session_state.setdefault(state_key, [])
 
     comp.section_title("Peças")
     if produtos.empty:
         st.caption("Nenhum produto ativo para lançar como peça.")
     else:
-        prod_map = const.mapa_rotulos(
-            [
-                (
-                    fmt.rotulo_produto(r["nome"], r["estoque_atual"], r.get("unidade")),
-                    str(r["id"]),
-                )
-                for _, r in produtos.iterrows()
-            ]
-        )
-        prod_nome = {str(r["id"]): str(r["nome"]) for _, r in produtos.iterrows()}
         prod_preco = {str(r["id"]): float(r["preco_revenda"]) for _, r in produtos.iterrows()}
-        c1, c2, c3, c4 = st.columns([3, 1, 1.2, 1.2], vertical_alignment="bottom")
-        prod = c1.selectbox("Peça", list(prod_map.keys()), key="os_prod")
-        pid = prod_map[prod]
-        qty = c2.number_input("Qtd", min_value=0.001, value=1.0, key="os_qty")
-        preco = c3.number_input(
-            "Preço unitário",
-            min_value=0.0,
-            value=prod_preco.get(pid, 0.0),
-            step=0.01,
-            key=f"os_preco_{pid}",
-        )
-        if c4.button("Adicionar", type="primary", key="os_add", use_container_width=True):
-            st.session_state.os_pecas.append(
-                {
-                    "produto_id": pid,
-                    "produto": prod_nome[pid],
-                    "quantidade": qty,
-                    "preco_unitario": preco,
-                }
-            )
-            st.rerun(scope="fragment")
+        comp.seletor_itens(produtos, state_key, kp, prod_preco, rotulo="Peça")
 
-    total_pecas = comp.render_linhas("os_pecas", "os", rotulo_total="Peças")
+    total_pecas = comp.render_linhas(state_key, kp, rotulo_total="Peças")
     total_os = total_pecas + float(mao_obra)
     st.markdown(
         f'<p class="sh-total">Total da OS <strong>{fmt.format_brl(total_os)}</strong></p>',
@@ -128,26 +146,31 @@ def _dialog_nova_os() -> None:
     )
 
     col_a, col_b = st.columns(2)
-    if col_a.button("Abrir OS", type="primary"):
+    if col_a.button("Salvar alterações" if editando else "Abrir OS", type="primary", key=f"{kp}_save"):
         if not descricao.strip():
-            st.error("Informe a descrição do serviço.")
+            comp.erro("Informe a descrição do serviço.")
         else:
             try:
-                result = operacional.criar_ordem(
+                dados = dict(
                     cliente_id=cli_map[cliente],
                     descricao=descricao,
                     tipo_servico=const.codigo_de(tipo, const.TIPO_SERVICO_LABEL),
                     valor_mao_obra=mao_obra,
-                    pecas=st.session_state.os_pecas,
+                    pecas=st.session_state[state_key],
                     observacoes=obs,
-                    usuario_email=current_email(),
                 )
-                st.session_state.os_pecas = []
-                st.success(
-                    f"OS {result['numero']} aberta. Total {fmt.format_brl(result['valor_total'])}."
-                )
-                st.rerun()
+                if editando:
+                    result = operacional.atualizar_ordem(str(ordem["id"]), **dados)
+                    msg = f"OS {result['numero']} atualizada."
+                else:
+                    result = operacional.criar_ordem(**dados, usuario_email=current_email())
+                    msg = (
+                        f"OS {result['numero']} aberta. "
+                        f"Total {fmt.format_brl(result['valor_total'])}."
+                    )
+                st.session_state[state_key] = []
+                comp.sucesso_e_recarregar(msg)
             except Exception as e:
-                st.error(str(e))
-    if col_b.button("Fechar", key="os_close"):
+                comp.erro(e)
+    if col_b.button("Fechar", key=f"{kp}_close"):
         st.rerun()

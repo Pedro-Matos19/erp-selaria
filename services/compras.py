@@ -5,12 +5,13 @@ from typing import Any
 
 from db.connection import get_connection, query_df
 from services.estoque import registrar_movimentacao
+from services.itens import normalizar_itens, proximo_numero, substituir_itens
 
 
 def listar_compras(status: str | None = None):
     sql = """
         SELECT c.id, c.numero, c.status, c.data_compra, c.valor_total,
-               f.nome AS fornecedor, c.observacoes, c.created_at
+               c.fornecedor_id, f.nome AS fornecedor, c.observacoes, c.created_at
         FROM compras c
         JOIN fornecedores f ON f.id = c.fornecedor_id
         WHERE 1=1
@@ -58,19 +59,6 @@ def itens_compra(compra_id: str):
     )
 
 
-def _proximo_numero(cur) -> str:
-    ano = date.today().year
-    prefixo = f"CP-{ano}-"
-    cur.execute(
-        """
-        SELECT COALESCE(MAX(CAST(SUBSTRING(numero FROM 9) AS INTEGER)), 0) + 1
-        FROM compras
-        WHERE numero LIKE %s
-        """,
-        (prefixo + "%",),
-    )
-    n = cur.fetchone()[0]
-    return f"{prefixo}{n:03d}"
 
 
 def criar_compra(
@@ -83,26 +71,13 @@ def criar_compra(
     if not itens:
         raise ValueError("Informe ao menos um item")
     data_compra = data_compra or date.today()
-
-    normalizados: list[tuple[Any, float, float]] = []
-    total = 0.0
-    for it in itens:
-        qty = float(it["quantidade"])
-        preco = float(it["preco_unitario"])
-        if qty <= 0:
-            raise ValueError("Quantidade inválida")
-        if preco < 0:
-            raise ValueError("Preço unitário inválido")
-        if not it.get("produto_id"):
-            raise ValueError("Produto obrigatório em cada item")
-        normalizados.append((it["produto_id"], qty, preco))
-        total += qty * preco
+    normalizados, total = normalizar_itens(itens)
 
     with get_connection() as conn:
         with conn.cursor() as cur:
             _assert_fornecedor_ativo(cur, fornecedor_id)
             _assert_produtos_ativos(cur, [p for p, _, _ in normalizados])
-            numero = _proximo_numero(cur)
+            numero = proximo_numero(cur, "compras", "CP")
 
             cur.execute(
                 """
@@ -117,18 +92,48 @@ def criar_compra(
                 ),
             )
             compra_id, numero = cur.fetchone()
-
-            for produto_id, qty, preco in normalizados:
-                cur.execute(
-                    """
-                    INSERT INTO compra_itens
-                        (compra_id, produto_id, quantidade, preco_unitario, subtotal)
-                    VALUES (%s, %s, %s, %s, %s)
-                    """,
-                    (compra_id, produto_id, qty, preco, qty * preco),
-                )
-
+            substituir_itens(cur, "compra_itens", "compra_id", compra_id, normalizados)
             return {"id": str(compra_id), "numero": numero, "valor_total": total}
+
+
+def atualizar_compra(
+    compra_id: str,
+    fornecedor_id: str,
+    itens: list[dict[str, Any]],
+    data_compra: date | None = None,
+    observacoes: str = "",
+) -> dict:
+    """Reescreve fornecedor, data, observações e itens de uma compra em rascunho."""
+    if not itens:
+        raise ValueError("Informe ao menos um item")
+    normalizados, total = normalizar_itens(itens)
+
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT status, numero FROM compras WHERE id = %s FOR UPDATE", (compra_id,)
+            )
+            row = cur.fetchone()
+            if not row:
+                raise ValueError("Compra não encontrada")
+            if row[0] != "Rascunho":
+                raise ValueError("Só é possível editar compras em rascunho")
+            _assert_fornecedor_ativo(cur, fornecedor_id)
+            _assert_produtos_ativos(cur, [p for p, _, _ in normalizados])
+            cur.execute(
+                """
+                UPDATE compras
+                SET fornecedor_id = %s, data_compra = %s, valor_total = %s,
+                    observacoes = %s, updated_at = NOW()
+                WHERE id = %s
+                """,
+                (
+                    fornecedor_id, data_compra or date.today(), total,
+                    (observacoes or "").strip() or None, compra_id,
+                ),
+            )
+            substituir_itens(cur, "compra_itens", "compra_id", compra_id, normalizados)
+            return {"id": str(compra_id), "numero": row[1], "valor_total": total}
 
 
 def confirmar_compra(compra_id: str, usuario_email: str = "", dias_vencimento: int = 30) -> dict:
@@ -178,24 +183,26 @@ def confirmar_compra(compra_id: str, usuario_email: str = "", dias_vencimento: i
                 (compra_id,),
             )
 
-            venc = (data_compra or date.today()) + timedelta(days=dias_vencimento)
-            cur.execute(
-                """
-                INSERT INTO contas_pagar
-                    (fornecedor_id, compra_id, descricao, valor, vencimento, status)
-                VALUES (%s, %s, %s, %s, %s, 'Aberto')
-                RETURNING id
-                """,
-                (
-                    fornecedor_id, compra_id,
-                    f"Pagamento compra {numero}", valor_total, venc,
-                ),
-            )
-            cp_id = cur.fetchone()[0]
+            cp_id = None
+            if float(valor_total) > 0:
+                venc = (data_compra or date.today()) + timedelta(days=dias_vencimento)
+                cur.execute(
+                    """
+                    INSERT INTO contas_pagar
+                        (fornecedor_id, compra_id, descricao, valor, vencimento, status)
+                    VALUES (%s, %s, %s, %s, %s, 'Aberto')
+                    RETURNING id
+                    """,
+                    (
+                        fornecedor_id, compra_id,
+                        f"Pagamento compra {numero}", valor_total, venc,
+                    ),
+                )
+                cp_id = cur.fetchone()[0]
             return {
                 "compra_id": str(compra_id),
                 "numero": numero,
-                "conta_pagar_id": str(cp_id),
+                "conta_pagar_id": str(cp_id) if cp_id else None,
                 "valor": float(valor_total),
             }
 

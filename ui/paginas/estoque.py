@@ -3,8 +3,8 @@ from __future__ import annotations
 import streamlit as st
 
 from services import cadastro, estoque
-from ui import componentes as comp, constantes as const, formatacao as fmt
-from ui.auth import current_email
+from ui import componentes as comp, constantes as const
+from ui import produto_form as pf
 
 
 def render() -> None:
@@ -24,9 +24,9 @@ def render() -> None:
             if not apenas_min and df["abaixo_minimo"].eq(True).any():
                 st.warning("Há produtos abaixo do estoque mínimo.")
             if row is None:
-                st.caption("Selecione um produto para ajustar o saldo.")
-            elif st.button("Ajustar selecionado", type="primary", key="btn_ajuste"):
-                _dialog_ajuste(str(row["id"]), str(row["nome"]), float(row["estoque_atual"]))
+                st.caption("Selecione um produto para editar.")
+            elif st.button("Editar produto", type="primary", key="btn_ajuste"):
+                pf.dialog_editar_produto(str(row["id"]))
 
     with tab_hist:
         produtos = cadastro.listar_produtos(apenas_ativos=False)
@@ -42,26 +42,3 @@ def render() -> None:
         else:
             comp.show_frame(hist, const.COLS_HIST)
 
-
-@st.dialog("Ajuste manual de estoque", width="large")
-def _dialog_ajuste(pid: str, nome: str, atual: float) -> None:
-    st.write(f"**{nome}**")
-    st.caption(f"Saldo atual: {fmt.format_qty(atual)}")
-    novo = st.number_input("Novo saldo", min_value=0.0, value=atual, step=1.0)
-    obs = st.text_input("Motivo do ajuste *")
-    col_a, col_b = st.columns(2)
-    if col_a.button("Aplicar ajuste", type="primary"):
-        if not obs.strip():
-            st.error("Informe o motivo.")
-        else:
-            try:
-                result = estoque.ajuste_manual(pid, novo, obs, usuario_email=current_email())
-                if result.get("alterado"):
-                    st.success(f"Saldo atualizado para {fmt.format_qty(result['saldo_apos'])}.")
-                else:
-                    st.info("Saldo inalterado.")
-                st.rerun()
-            except Exception as e:
-                st.error(str(e))
-    if col_b.button("Fechar", key="aj_close"):
-        st.rerun()

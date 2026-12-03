@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import html
+
 import streamlit as st
 
-from services import cadastro, storage
+from services import cadastro, validacao
 from ui import componentes as comp, constantes as const, formatacao as fmt
+from ui import produto_form as pf
+from ui.auth import current_email
 
 
 def render() -> None:
@@ -19,41 +23,246 @@ def render() -> None:
         _produtos()
 
 
-def _botoes_form(ok_label: str = "Salvar") -> tuple[bool, bool]:
-    col_ok, col_cancel = st.columns(2)
-    submitted = col_ok.form_submit_button(ok_label, type="primary", use_container_width=True)
-    cancelled = col_cancel.form_submit_button("Cancelar", use_container_width=True)
-    return submitted, cancelled
+_botoes_form = pf.botoes_form
+
+_CAMPOS_TEXTO = (
+    "nome", "documento", "telefone", "email",
+    "cep", "logradouro", "numero", "complemento", "bairro", "cidade", "estado",
+)
+_ENDERECO_DO_CEP = ("logradouro", "bairro", "cidade", "estado")
+_UFS = ("",) + const.UFS
+_DOCUMENTO = {
+    # tipo: (máscara, placeholder — o JS de ui/estilos.py reconhece o campo por ele)
+    "CPF": (validacao.MASCARA_CPF, "000.000.000-00"),
+    "CNPJ": (validacao.MASCARA_CNPJ, "00.000.000/0000-00"),
+}
+_TIPOS = {
+    "cliente": {
+        "tabela": "clientes",
+        "doc_padrao": "CPF",
+        "criar": cadastro.criar_cliente,
+        "atualizar": cadastro.atualizar_cliente,
+    },
+    "fornecedor": {
+        "tabela": "fornecedores",
+        "doc_padrao": "CNPJ",
+        "criar": cadastro.criar_fornecedor,
+        "atualizar": cadastro.atualizar_fornecedor,
+    },
+}
+_VALIDADORES = {
+    "documento": validacao.validar_documento,
+    "telefone": validacao.validar_telefone,
+    "email": validacao.validar_email,
+    "cep": validacao.validar_cep,
+}
 
 
-def _campos_endereco(row=None) -> dict[str, str]:
-    def atual(campo: str) -> str:
-        return fmt.texto(row.get(campo)) if row is not None else ""
+def _k(prefixo: str, campo: str) -> str:
+    return f"{prefixo}_{campo}"
+
+
+def _erros(prefixo: str) -> dict[str, str]:
+    return st.session_state.setdefault(_k(prefixo, "_erros"), {})
+
+
+def _avisos(prefixo: str) -> dict[str, tuple[str, str]]:
+    """campo -> (classe css, texto) para mensagens que não bloqueiam o salvamento."""
+    return st.session_state.setdefault(_k(prefixo, "_avisos"), {})
+
+
+def _originais(prefixo: str) -> dict[str, str]:
+    return st.session_state.get(_k(prefixo, "_orig"), {})
+
+
+def _preparar_form(prefixo: str, row=None) -> None:
+    """Carrega os valores no estado antes de abrir o diálogo (zera o que sobrou do anterior)."""
+    orig = {c: (fmt.texto(row.get(c)) if row is not None else "") for c in _CAMPOS_TEXTO}
+    st.session_state[_k(prefixo, "doc_tipo")] = (
+        validacao.tipo_documento(orig["documento"]) or _TIPOS[prefixo.split("_")[0]]["doc_padrao"]
+    )
+    orig["estado"] = orig["estado"].upper() if orig["estado"].upper() in _UFS else ""
+    for campo, valor in orig.items():
+        st.session_state[_k(prefixo, campo)] = valor
+    st.session_state[_k(prefixo, "ativo")] = bool(row["ativo"]) if row is not None else True
+    st.session_state[_k(prefixo, "_orig")] = orig if row is not None else {}
+    st.session_state[_k(prefixo, "_erros")] = {}
+    st.session_state[_k(prefixo, "_avisos")] = {}
+
+
+def _ao_mudar(prefixo: str, campo: str, tipo: str, registro_id: str | None) -> None:
+    """Formata o campo ao sair dele e guarda o erro, se houver."""
+    chave = _k(prefixo, campo)
+    erros, avisos = _erros(prefixo), _avisos(prefixo)
+    erros.pop(campo, None)
+    avisos.pop(campo, None)
+    bruto = str(st.session_state.get(chave) or "").strip()
+    if bruto and bruto == _originais(prefixo).get(campo, "").strip():
+        return
+    try:
+        if campo == "documento":
+            doc_tipo = st.session_state.get(_k(prefixo, "doc_tipo"))
+            valor = validacao.validar_documento(
+                bruto, aceita_cpf=doc_tipo != "CNPJ", aceita_cnpj=doc_tipo != "CPF"
+            )
+        else:
+            valor = _VALIDADORES[campo](bruto)
+    except ValueError as e:
+        erros[campo] = str(e)
+        return
+    st.session_state[chave] = valor
+    if not valor:
+        return
+
+    if campo == "documento":
+        try:
+            dono = cadastro.documento_em_uso(_TIPOS[tipo]["tabela"], valor, registro_id)
+        except Exception:
+            dono = None
+        if dono:
+            erros[campo] = f"Documento já cadastrado para {dono}."
+    elif campo == "email":
+        sugestao = validacao.sugerir_email(valor)
+        if sugestao:
+            avisos[campo] = ("sh-aviso", f"Você quis dizer {sugestao}?")
+            st.session_state[_k(prefixo, "_sugestao_email")] = sugestao
+    elif campo == "cep":
+        _preencher_pelo_cep(prefixo, valor)
+
+
+def _ao_trocar_doc(prefixo: str, tipo: str, registro_id: str | None) -> None:
+    """Reaproveita o que já foi digitado no formato do novo tipo."""
+    chave = _k(prefixo, "documento")
+    mascara = _DOCUMENTO[st.session_state[_k(prefixo, "doc_tipo")]][0]
+    st.session_state[chave] = validacao.aplicar_mascara(st.session_state.get(chave), mascara)
+    _erros(prefixo).pop("documento", None)
+    if st.session_state[chave]:
+        _ao_mudar(prefixo, "documento", tipo, registro_id)
+
+
+def _preencher_pelo_cep(prefixo: str, cep: str) -> None:
+    try:
+        endereco = validacao.buscar_cep(cep)
+    except validacao.CepIndisponivel as e:
+        _avisos(prefixo)["cep"] = ("sh-aviso", str(e))
+        return
+    if endereco is None:
+        _erros(prefixo)["cep"] = "CEP não encontrado nos Correios."
+        return
+    for campo in _ENDERECO_DO_CEP:
+        valor = endereco.get(campo, "")
+        st.session_state[_k(prefixo, campo)] = valor if campo != "estado" or valor in _UFS else ""
+    falta = "rua e número" if not endereco.get("logradouro") else "número"
+    _avisos(prefixo)["cep"] = (
+        "",
+        f"{endereco.get('cidade')}/{endereco.get('estado')} encontrado. Falta preencher {falta}.",
+    )
+
+
+def _usar_sugestao_email(prefixo: str) -> None:
+    st.session_state[_k(prefixo, "email")] = st.session_state.pop(
+        _k(prefixo, "_sugestao_email"), st.session_state.get(_k(prefixo, "email"), "")
+    )
+    _avisos(prefixo).pop("email", None)
+
+
+def _mensagem(prefixo: str, campo: str, alvo=st) -> None:
+    erro = _erros(prefixo).get(campo)
+    if erro:
+        classe, texto = "sh-erro", erro
+    elif campo in _avisos(prefixo):
+        classe, texto = _avisos(prefixo)[campo]
+    else:
+        return
+    alvo.markdown(
+        f'<p class="sh-campo-msg {classe}">{html.escape(texto)}</p>', unsafe_allow_html=True
+    )
+
+
+def _input(alvo, prefixo: str, campo: str, label: str, tipo: str, registro_id, **kw) -> None:
+    extra = {}
+    if campo in _VALIDADORES:
+        extra = {"on_change": _ao_mudar, "args": (prefixo, campo, tipo, registro_id)}
+    alvo.text_input(label, key=_k(prefixo, campo), **extra, **kw)
+    _mensagem(prefixo, campo, alvo)
+
+
+def _form_pessoa(tipo: str, row=None) -> None:
+    with st.container(key="sh_form_pessoa"):
+        _campos_pessoa(tipo, row)
+
+
+def _campos_pessoa(tipo: str, row=None) -> None:
+    cfg = _TIPOS[tipo]
+    registro_id = str(row["id"]) if row is not None else None
+    prefixo = f"{tipo}_{registro_id or 'novo'}"
+
+    c1, c2 = st.columns(2)
+    _input(c1, prefixo, "nome", "Nome *", tipo, registro_id)
+    with c2:
+        c_tipo, c_doc = st.columns([1, 2.2])
+        doc_tipo = c_tipo.segmented_control(
+            "Documento", list(_DOCUMENTO), required=True, key=_k(prefixo, "doc_tipo"),
+            on_change=_ao_trocar_doc, args=(prefixo, tipo, registro_id),
+        )
+        mascara, placeholder = _DOCUMENTO[doc_tipo]
+        _input(
+            c_doc, prefixo, "documento", doc_tipo, tipo, registro_id,
+            placeholder=placeholder, max_chars=len(mascara),
+        )
+    _input(c1, prefixo, "telefone", "Telefone", tipo, registro_id, placeholder="(87) 99900-1122")
+    _input(c2, prefixo, "email", "E-mail", tipo, registro_id, placeholder="nome@dominio.com")
+    if _k(prefixo, "_sugestao_email") in st.session_state and "email" in _avisos(prefixo):
+        c2.button(
+            "Usar sugestão", type="tertiary", key=_k(prefixo, "btn_sug"),
+            on_click=_usar_sugestao_email, args=(prefixo,),
+        )
 
     comp.section_title("Endereço")
     c1, c2, c3 = st.columns([1.2, 3, 1])
-    cep = c1.text_input("CEP", value=atual("cep"))
-    logradouro = c2.text_input("Logradouro (rua, avenida...)", value=atual("logradouro"))
-    numero = c3.text_input("Número", value=atual("numero"))
-    c1, c2 = st.columns(2)
-    complemento = c1.text_input("Complemento", value=atual("complemento"))
-    bairro = c2.text_input("Bairro", value=atual("bairro"))
-    c1, c2 = st.columns([3, 1])
-    cidade = c1.text_input("Cidade", value=atual("cidade"))
-    ufs = ("",) + const.UFS
-    uf_atual = atual("estado").upper()
-    estado = c2.selectbox(
-        "Estado (UF)", ufs, index=ufs.index(uf_atual) if uf_atual in ufs else 0
+    _input(
+        c1, prefixo, "cep", "CEP", tipo, registro_id,
+        placeholder="00000-000", help="Digite o CEP e aperte Enter: rua, bairro e cidade vêm sozinhos.",
     )
-    return {
-        "cep": cep,
-        "logradouro": logradouro,
-        "numero": numero,
-        "complemento": complemento,
-        "bairro": bairro,
-        "cidade": cidade,
-        "estado": estado,
-    }
+    _input(c2, prefixo, "logradouro", "Logradouro (rua, avenida...)", tipo, registro_id)
+    _input(c3, prefixo, "numero", "Número", tipo, registro_id)
+    c1, c2 = st.columns(2)
+    _input(c1, prefixo, "complemento", "Complemento", tipo, registro_id)
+    _input(c2, prefixo, "bairro", "Bairro", tipo, registro_id)
+    c1, c2 = st.columns([3, 1])
+    _input(c1, prefixo, "cidade", "Cidade", tipo, registro_id)
+    c2.selectbox("Estado (UF)", _UFS, key=_k(prefixo, "estado"))
+    if row is not None:
+        st.checkbox("Ativo", key=_k(prefixo, "ativo"))
+
+    col_ok, col_cancel = st.columns(2)
+    salvar = col_ok.button("Salvar", type="primary", use_container_width=True, key=_k(prefixo, "ok"))
+    if col_cancel.button("Cancelar", use_container_width=True, key=_k(prefixo, "cancel")):
+        st.rerun()
+    if not salvar:
+        return
+
+    dados = {c: st.session_state.get(_k(prefixo, c), "") for c in _CAMPOS_TEXTO}
+    try:
+        if row is None:
+            nome = dados.pop("nome")
+            cfg["criar"](nome, **dados)
+        else:
+            cfg["atualizar"](
+                registro_id,
+                anterior=_originais(prefixo),
+                ativo=bool(st.session_state.get(_k(prefixo, "ativo"))),
+                **dados,
+            )
+    except cadastro.DadosInvalidos as e:
+        st.session_state[_k(prefixo, "_erros")] = dict(e.erros)
+        st.rerun(scope="fragment")
+    except Exception as e:
+        comp.erro(e)
+        return
+    nome = str(dados.get("nome") or st.session_state.get(_k(prefixo, "nome")) or "").strip()
+    acao = "cadastrado" if row is None else "atualizado"
+    comp.sucesso_e_recarregar(f"{tipo.capitalize()} {nome} {acao}.")
 
 
 def _filtrar_situacao(df, situacao: str):
@@ -64,172 +273,70 @@ def _filtrar_situacao(df, situacao: str):
 
 @st.dialog("Cadastrar cliente", width="large")
 def _dialog_novo_cliente() -> None:
-    with st.form("novo_cliente"):
-        c1, c2 = st.columns(2)
-        nome = c1.text_input("Nome *")
-        documento = c2.text_input("CPF/CNPJ")
-        telefone = c1.text_input("Telefone")
-        email = c2.text_input("E-mail")
-        endereco = _campos_endereco()
-        submitted, cancelled = _botoes_form()
-        if cancelled:
-            st.rerun()
-        if submitted:
-            if not nome.strip():
-                st.error("Informe o nome.")
-            else:
-                try:
-                    cadastro.criar_cliente(
-                        nome, documento=documento, telefone=telefone, email=email, **endereco
-                    )
-                    st.success("Cliente cadastrado.")
-                    st.rerun()
-                except Exception as e:
-                    st.error(str(e))
+    _form_pessoa("cliente")
 
 
 @st.dialog("Editar cliente", width="large")
-def _dialog_editar_cliente(cid: str, row) -> None:
-    with st.form("edit_cliente"):
-        c1, c2 = st.columns(2)
-        n = c1.text_input("Nome *", value=fmt.texto(row["nome"]))
-        d = c2.text_input("CPF/CNPJ", value=fmt.texto(row.get("documento")))
-        t = c1.text_input("Telefone", value=fmt.texto(row.get("telefone")))
-        e = c2.text_input("E-mail", value=fmt.texto(row.get("email")))
-        en = _campos_endereco(row)
-        ativo = st.checkbox("Ativo", value=bool(row["ativo"]))
-        submitted, cancelled = _botoes_form()
-        if cancelled:
-            st.rerun()
-        if submitted:
-            if not n.strip():
-                st.error("Informe o nome.")
-            else:
-                cadastro.atualizar_cliente(
-                    cid, nome=n, documento=d, telefone=t, email=e, ativo=ativo, **en
-                )
-                st.success("Cliente atualizado.")
-                st.rerun()
-
-
-def _clientes() -> None:
-    top_l, top_r = st.columns([3, 1], vertical_alignment="bottom")
-    with top_l:
-        situacao = st.selectbox("Situação", const.SITUACAO, key="cli_f")
-    with top_r:
-        if st.button("Cadastrar cliente", type="primary", use_container_width=True, key="btn_novo_cli"):
-            _dialog_novo_cliente()
-
-    df = cadastro.listar_clientes(apenas_ativos=(situacao == "Ativos"))
-    df = _filtrar_situacao(df, situacao)
-
-    if df.empty:
-        comp.empty_state("Nenhum cliente", "Clique em Cadastrar cliente para começar.")
-        return
-
-    row = comp.select_row(df, const.COLS_PESSOA, key=f"cli_table_{situacao}")
-    if row is None:
-        st.caption("Selecione uma linha para editar.")
-        return
-    if st.button("Editar cliente", type="primary", key="btn_edit_cli"):
-        _dialog_editar_cliente(str(row["id"]), row)
+def _dialog_editar_cliente(row) -> None:
+    _form_pessoa("cliente", row)
 
 
 @st.dialog("Cadastrar fornecedor", width="large")
 def _dialog_novo_fornecedor() -> None:
-    with st.form("novo_forn"):
-        c1, c2 = st.columns(2)
-        nome = c1.text_input("Nome *")
-        documento = c2.text_input("CNPJ")
-        telefone = c1.text_input("Telefone")
-        email = c2.text_input("E-mail")
-        endereco = _campos_endereco()
-        submitted, cancelled = _botoes_form()
-        if cancelled:
-            st.rerun()
-        if submitted:
-            if not nome.strip():
-                st.error("Informe o nome.")
-            else:
-                try:
-                    cadastro.criar_fornecedor(
-                        nome, documento=documento, telefone=telefone, email=email, **endereco
-                    )
-                    st.success("Fornecedor cadastrado.")
-                    st.rerun()
-                except Exception as e:
-                    st.error(str(e))
+    _form_pessoa("fornecedor")
 
 
 @st.dialog("Editar fornecedor", width="large")
-def _dialog_editar_fornecedor(fid: str, row) -> None:
-    with st.form("edit_forn"):
-        c1, c2 = st.columns(2)
-        n = c1.text_input("Nome *", value=fmt.texto(row["nome"]))
-        d = c2.text_input("CNPJ", value=fmt.texto(row.get("documento")))
-        t = c1.text_input("Telefone", value=fmt.texto(row.get("telefone")))
-        e = c2.text_input("E-mail", value=fmt.texto(row.get("email")))
-        en = _campos_endereco(row)
-        ativo = st.checkbox("Ativo", value=bool(row["ativo"]))
-        submitted, cancelled = _botoes_form()
-        if cancelled:
-            st.rerun()
-        if submitted:
-            if not n.strip():
-                st.error("Informe o nome.")
-            else:
-                cadastro.atualizar_fornecedor(
-                    fid, nome=n, documento=d, telefone=t, email=e, ativo=ativo, **en
-                )
-                st.success("Fornecedor atualizado.")
-                st.rerun()
+def _dialog_editar_fornecedor(row) -> None:
+    _form_pessoa("fornecedor", row)
 
 
-def _fornecedores() -> None:
+def _lista_pessoas(tipo: str) -> None:
+    rotulo = tipo.capitalize()
+    plural = "clientes" if tipo == "cliente" else "fornecedores"
+    listar = cadastro.listar_clientes if tipo == "cliente" else cadastro.listar_fornecedores
+    abrir_novo = _dialog_novo_cliente if tipo == "cliente" else _dialog_novo_fornecedor
+    abrir_edicao = _dialog_editar_cliente if tipo == "cliente" else _dialog_editar_fornecedor
+
     top_l, top_r = st.columns([3, 1], vertical_alignment="bottom")
     with top_l:
-        situacao = st.selectbox("Situação", const.SITUACAO, key="forn_f")
+        situacao = st.selectbox("Situação", const.SITUACAO, key=f"{tipo}_situacao")
     with top_r:
         if st.button(
-            "Cadastrar fornecedor", type="primary", use_container_width=True, key="btn_novo_forn"
+            f"Cadastrar {tipo}", type="primary", use_container_width=True, key=f"btn_novo_{tipo}"
         ):
-            _dialog_novo_fornecedor()
+            _preparar_form(f"{tipo}_novo")
+            abrir_novo()
 
-    df = cadastro.listar_fornecedores(apenas_ativos=(situacao == "Ativos"))
+    df = listar(apenas_ativos=(situacao == "Ativos"))
     df = _filtrar_situacao(df, situacao)
 
     if df.empty:
-        comp.empty_state("Nenhum fornecedor", "Clique em Cadastrar fornecedor para começar.")
+        comp.empty_state(f"Nenhum {tipo}", f"Clique em Cadastrar {tipo} para começar.")
         return
 
-    row = comp.select_row(df, const.COLS_PESSOA, key=f"forn_table_{situacao}")
+    row = comp.select_row(df, const.COLS_PESSOA, key=f"{plural}_table_{situacao}")
     if row is None:
         st.caption("Selecione uma linha para editar.")
         return
-    if st.button("Editar fornecedor", type="primary", key="btn_edit_forn"):
-        _dialog_editar_fornecedor(str(row["id"]), row)
+    c_edit, c_zap, _ = st.columns([1, 1, 2])
+    if c_edit.button(f"Editar {tipo}", type="primary", key=f"btn_edit_{tipo}", use_container_width=True):
+        _preparar_form(f"{tipo}_{row['id']}", row)
+        abrir_edicao(row)
+    zap = validacao.link_whatsapp(fmt.texto(row.get("telefone")))
+    if zap:
+        c_zap.link_button("Abrir WhatsApp", zap, use_container_width=True)
 
 
-def _categorias_labels() -> list[str]:
-    return const.labels_de(cadastro.CATEGORIAS, const.CATEGORIA_LABEL)
+def _clientes() -> None:
+    _lista_pessoas("cliente")
 
 
-_TIPOS_FOTO = ["jpg", "jpeg", "png", "webp"]
+def _fornecedores() -> None:
+    _lista_pessoas("fornecedor")
 
 
-def _campo_foto(key: str):
-    if not storage.upload_habilitado():
-        st.caption("Envio de fotos indisponível: configure SUPABASE_URL e SUPABASE_SERVICE_KEY.")
-        return None
-    return st.file_uploader("Foto do produto", type=_TIPOS_FOTO, key=key)
-
-
-def _salvar_foto(produto_id: str, arquivo, caminho_anterior: str | None = None) -> str | None:
-    if arquivo is None:
-        return None
-    caminho = storage.salvar_foto_produto(produto_id, arquivo.getvalue(), caminho_anterior)
-    cadastro.atualizar_produto(produto_id, foto_path=caminho)
-    return caminho
+_categorias_labels = pf.categorias_labels
 
 
 @st.dialog("Cadastrar produto", width="large")
@@ -247,13 +354,13 @@ def _dialog_novo_produto() -> None:
         c1, c2 = st.columns(2)
         estoque = c1.number_input("Estoque inicial", min_value=0.0, step=1.0)
         minimo = c2.number_input("Estoque mínimo", min_value=0.0, step=1.0)
-        foto = _campo_foto("novo_prod_foto")
+        foto = pf.campo_foto("novo_prod_foto")
         submitted, cancelled = _botoes_form()
         if cancelled:
             st.rerun()
         if submitted:
             if not nome.strip():
-                st.error("Informe o nome.")
+                comp.erro("Informe o nome.")
             else:
                 try:
                     produto = cadastro.criar_produto(
@@ -266,84 +373,17 @@ def _dialog_novo_produto() -> None:
                         revenda,
                         estoque,
                         minimo,
+                        usuario_email=current_email(),
                     )
                     try:
-                        _salvar_foto(str(produto["id"]), foto)
+                        pf.salvar_foto(str(produto["id"]), foto)
                     except Exception as e:
-                        st.warning(f"Produto cadastrado, mas a foto não foi enviada: {e}")
-                        return
-                    st.success("Produto cadastrado.")
-                    st.rerun()
+                        comp.sucesso_e_recarregar(
+                            f"Produto cadastrado, mas a foto não foi enviada: {e}", "aviso"
+                        )
+                    comp.sucesso_e_recarregar("Produto cadastrado.")
                 except Exception as e:
-                    st.error(str(e))
-
-
-@st.dialog("Editar produto", width="large")
-def _dialog_editar_produto(pid: str, row) -> None:
-    labels = _categorias_labels()
-    atual = const.CATEGORIA_LABEL.get(str(row["categoria"]), labels[0])
-    foto_atual = fmt.texto(row.get("foto_path")) or None
-    with st.form("edit_prod"):
-        c1, c2, c3 = st.columns(3)
-        n = c1.text_input("Nome *", value=fmt.texto(row["nome"]))
-        cat = c2.selectbox(
-            "Categoria",
-            labels,
-            index=labels.index(atual) if atual in labels else 0,
-        )
-        uni = c3.text_input("Unidade", value=fmt.texto(row.get("unidade")) or "UN")
-        desc = st.text_input("Descrição", value=fmt.texto(row.get("descricao")))
-        c1, c2, c3, c4 = st.columns(4)
-        pc = c1.number_input("Preço de custo", min_value=0.0, value=float(row["preco_custo"]), step=0.01)
-        pa = c2.number_input(
-            "Preço atacado", min_value=0.0, value=float(row["preco_atacado"]), step=0.01
-        )
-        pr = c3.number_input(
-            "Preço revenda", min_value=0.0, value=float(row["preco_revenda"]), step=0.01
-        )
-        em = c4.number_input(
-            "Estoque mínimo", min_value=0.0, value=float(row["estoque_minimo"]), step=1.0
-        )
-        c_img, c_up = st.columns([1, 3])
-        url_atual = storage.url_publica(foto_atual)
-        if url_atual:
-            c_img.image(url_atual, use_container_width=True)
-        else:
-            c_img.caption("Sem foto")
-        with c_up:
-            foto = _campo_foto("edit_prod_foto")
-            remover_foto = bool(foto_atual) and st.checkbox("Remover foto atual")
-        ativo = st.checkbox("Ativo", value=bool(row["ativo"]))
-        submitted, cancelled = _botoes_form()
-        if cancelled:
-            st.rerun()
-        if submitted:
-            if not n.strip():
-                st.error("Informe o nome.")
-            else:
-                cadastro.atualizar_produto(
-                    pid,
-                    nome=n,
-                    categoria=const.codigo_de(cat, const.CATEGORIA_LABEL),
-                    descricao=desc,
-                    unidade=uni,
-                    preco_custo=pc,
-                    preco_atacado=pa,
-                    preco_revenda=pr,
-                    estoque_minimo=em,
-                    ativo=ativo,
-                )
-                try:
-                    if foto is not None:
-                        _salvar_foto(pid, foto, foto_atual)
-                    elif remover_foto:
-                        storage.remover(foto_atual)
-                        cadastro.atualizar_produto(pid, foto_path=None)
-                except Exception as e:
-                    st.warning(f"Produto atualizado, mas a foto não foi alterada: {e}")
-                    return
-                st.success("Produto atualizado.")
-                st.rerun()
+                    comp.erro(e)
 
 
 def _produtos() -> None:
@@ -369,4 +409,4 @@ def _produtos() -> None:
         st.caption("Selecione uma linha para editar.")
         return
     if st.button("Editar produto", type="primary", key="btn_edit_prod"):
-        _dialog_editar_produto(str(row["id"]), row)
+        pf.dialog_editar_produto(str(row["id"]))

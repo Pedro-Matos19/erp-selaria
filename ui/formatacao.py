@@ -3,6 +3,7 @@ from __future__ import annotations
 import pandas as pd
 
 from services.storage import url_publica
+from services.validacao import link_whatsapp
 from ui.constantes import CODE_MAPS
 
 
@@ -68,6 +69,8 @@ def _is_blank(value) -> bool:
 def _format_cell(value, kind: str):
     if kind == "image":
         return None if _is_blank(value) else url_publica(str(value))
+    if kind == "whatsapp":
+        return None if _is_blank(value) else link_whatsapp(str(value))
     if kind == "money":
         return format_brl(value)
     if kind == "qty":

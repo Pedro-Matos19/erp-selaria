@@ -261,6 +261,14 @@ CREATE INDEX IF NOT EXISTS idx_cr_cliente ON contas_receber(cliente_id);
 CREATE INDEX IF NOT EXISTS idx_cr_venda ON contas_receber(venda_id);
 CREATE INDEX IF NOT EXISTS idx_cr_ordem ON contas_receber(ordem_id);
 
+-- CPF/CNPJ único (comparando só letras e dígitos). Ver migracoes/003_documento_unico.sql.
+CREATE UNIQUE INDEX IF NOT EXISTS clientes_documento_unico
+    ON clientes ((regexp_replace(upper(documento), '[^0-9A-Z]', '', 'g')))
+    WHERE documento IS NOT NULL AND regexp_replace(upper(documento), '[^0-9A-Z]', '', 'g') <> '';
+CREATE UNIQUE INDEX IF NOT EXISTS fornecedores_documento_unico
+    ON fornecedores ((regexp_replace(upper(documento), '[^0-9A-Z]', '', 'g')))
+    WHERE documento IS NOT NULL AND regexp_replace(upper(documento), '[^0-9A-Z]', '', 'g') <> '';
+
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 VALUES ('product_imgs', 'product_imgs', TRUE, 5242880, ARRAY['image/webp', 'image/jpeg', 'image/png'])
 ON CONFLICT (id) DO UPDATE SET

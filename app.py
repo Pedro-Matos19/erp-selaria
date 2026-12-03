@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 import streamlit as st
 
 from ui import auth, componentes as comp, estilos
@@ -12,6 +14,12 @@ from ui.paginas import (
     operacional,
     vendas,
 )
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+log = logging.getLogger("selaria")
 
 st.set_page_config(
     page_title="Selaria Horizonte",
@@ -45,6 +53,7 @@ def main() -> None:
     if user is None:
         return
 
+    comp.mostrar_toasts()
     comp.brand_sidebar()
     pagina = comp.render_nav()
     comp.sidebar_user(
@@ -65,7 +74,8 @@ def main() -> None:
         st.error(str(e))
         st.markdown(AJUDA_CONFIGURACAO)
     except Exception as e:
-        st.error(f"Erro ao carregar o módulo: {e}")
+        log.exception("Erro ao carregar a página %s", pagina)
+        st.error(f"Erro ao carregar a página: {comp.mensagem_de_erro(e)}")
 
 
 if __name__ == "__main__":

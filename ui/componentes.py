@@ -1,13 +1,20 @@
 from __future__ import annotations
 
 import html
+import logging
+from datetime import date
+from typing import Callable
 
 import pandas as pd
+import psycopg2
 import streamlit as st
 import streamlit.components.v1 as components
+from psycopg2 import errors as pg_errors
 
-from ui.constantes import NAV_PAGES
-from ui.formatacao import format_brl, format_qty, present
+from ui.constantes import NAV_PAGES, mapa_rotulos
+from ui.formatacao import format_brl, format_qty, present, rotulo_produto
+
+log = logging.getLogger("selaria")
 
 
 def brand_sidebar(
@@ -74,6 +81,93 @@ def sidebar_user(nome: str, email: str, desenvolvimento: bool) -> None:
         st.sidebar.caption("Modo de desenvolvimento: login com Google desligado.")
 
 
+_FILA_TOASTS = "_sh_toasts"
+_ICONES_TOAST = {
+    "sucesso": ":material/check_circle:",
+    "erro": ":material/error:",
+    "aviso": ":material/warning:",
+    "info": ":material/info:",
+}
+
+
+def toast(msg: str, tipo: str = "sucesso") -> None:
+    """Mostra um toast agora (use quando não houver st.rerun em seguida)."""
+    st.toast(msg, icon=_ICONES_TOAST.get(tipo, _ICONES_TOAST["info"]))
+
+
+def sucesso_e_recarregar(msg: str, tipo: str = "sucesso") -> None:
+    """Enfileira o toast para o próximo ciclo e recarrega a página (fecha diálogos)."""
+    st.session_state.setdefault(_FILA_TOASTS, []).append((msg, tipo))
+    st.rerun()
+
+
+def _causa_banco(e: BaseException) -> BaseException:
+    """pandas embrulha erros do psycopg2 em DatabaseError (com o SQL na mensagem)."""
+    if isinstance(e, pd.errors.DatabaseError):
+        causa = e.__cause__ or e.__context__
+        if isinstance(causa, psycopg2.Error):
+            return causa
+    return e
+
+
+_MSG_BANCO: list[tuple[type, str]] = [
+    (psycopg2.OperationalError,
+     "Sem conexão com o banco de dados. Verifique a internet e tente de novo."),
+    (pg_errors.UniqueViolation,
+     "Já existe um registro com esses dados. Tente de novo."),
+    (pg_errors.ForeignKeyViolation,
+     "Este registro depende de outro que não existe mais. Atualize a página e tente de novo."),
+    (pg_errors.CheckViolation,
+     "Algum valor está fora do permitido (por exemplo, negativo)."),
+    (pg_errors.NotNullViolation,
+     "Falta preencher um campo obrigatório."),
+    (pg_errors.InvalidTextRepresentation,
+     "Registro inválido. Atualize a página e tente de novo."),
+    (psycopg2.Error,
+     "Erro no banco de dados. Tente de novo; se continuar, avise o suporte."),
+]
+
+
+def mensagem_de_erro(e) -> str:
+    """Texto para o usuário. Erros de regra (ValueError) passam como estão;
+    erros técnicos viram mensagem amigável e o detalhe vai para o log."""
+    if isinstance(e, str):
+        return e
+    if isinstance(e, ValueError):
+        return str(e)
+    e = _causa_banco(e)
+    if isinstance(e, pg_errors.UniqueViolation):
+        constraint = getattr(getattr(e, "diag", None), "constraint_name", "") or ""
+        log.warning("Violação de unicidade (%s): %s", constraint, e)
+        if "documento" in constraint:
+            return "CPF/CNPJ já cadastrado para outro registro."
+        if "numero" in constraint:
+            return "Outro lançamento pegou o mesmo número agora. Tente salvar de novo."
+    for tipo, texto in _MSG_BANCO:
+        if isinstance(e, tipo):
+            log.error("Erro de banco: %s", e, exc_info=e)
+            return texto
+    if isinstance(e, RuntimeError):
+        # Nossos RuntimeError (configuração, storage) já têm texto para o usuário.
+        log.error("Erro de execução: %s", e, exc_info=e)
+        return str(e)
+    log.error("Erro inesperado", exc_info=e)
+    return "Algo deu errado. O erro foi registrado; tente de novo."
+
+
+def erro(msg) -> None:
+    """Erro de ação: toast + mensagem no lugar, para não passar despercebido."""
+    texto = mensagem_de_erro(msg)
+    toast(texto, "erro")
+    st.error(texto)
+
+
+def mostrar_toasts() -> None:
+    """Exibe os toasts enfileirados antes de um st.rerun(). Chamar uma vez por ciclo."""
+    for msg, tipo in st.session_state.pop(_FILA_TOASTS, []):
+        toast(msg, tipo)
+
+
 def _plain(text: str) -> str:
     return html.escape(text).replace("@", "&#64;")
 
@@ -95,11 +189,16 @@ def metric_cards(items: list[tuple[str, str, str]]) -> None:
 
 
 def _column_config(columns: list[tuple[str, str, str]]) -> dict:
-    return {
-        label: st.column_config.ImageColumn(label, width="small")
-        for _, label, kind in columns
-        if kind == "image"
-    }
+    config = {}
+    for _, label, kind in columns:
+        if kind == "image":
+            config[label] = st.column_config.ImageColumn(label, width="small")
+        elif kind == "whatsapp":
+            config[label] = st.column_config.LinkColumn(
+                label, display_text="Conversar", width="small",
+                help="Abre a conversa no WhatsApp",
+            )
+    return config
 
 
 def show_frame(df: pd.DataFrame, columns: list[tuple[str, str, str]]) -> None:
@@ -139,6 +238,85 @@ def select_row(
     if idx < 0 or idx >= len(src):
         return None
     return src.iloc[idx]
+
+
+def itens_para_estado(df: pd.DataFrame) -> list[dict]:
+    """Converte itens gravados (compra/venda/OS) para a lista editável da sessão."""
+    if df is None or df.empty:
+        return []
+    return [
+        {
+            "produto_id": str(r["produto_id"]),
+            "produto": str(r["produto"]),
+            "quantidade": float(r["quantidade"]),
+            "preco_unitario": float(r["preco_unitario"]),
+        }
+        for _, r in df.iterrows()
+    ]
+
+
+def como_data(value) -> date:
+    if value is None or (not isinstance(value, str) and pd.isna(value)):
+        return date.today()
+    return pd.to_datetime(value).date()
+
+
+def indice_de(mapa: dict[str, str], ident, padrao: int = 0) -> int:
+    ids = list(mapa.values())
+    ident = str(ident) if ident is not None else None
+    return ids.index(ident) if ident in ids else padrao
+
+
+def incluir_atual(mapa: dict[str, str], ident, rotulo, entidade: str) -> dict[str, str]:
+    """Mantém na lista o registro já vinculado mesmo que tenha sido inativado.
+
+    Sem isso o selectbox cai no primeiro item e a edição troca o vínculo sem avisar.
+    """
+    ident = str(ident) if ident is not None else ""
+    if not ident or ident in mapa.values():
+        return mapa
+    nome = str(rotulo or "").strip() or "atual"
+    st.warning(
+        f"{entidade} {nome} está inativo. Escolha outro ou reative o cadastro para salvar."
+    )
+    return {f"{nome} (inativo)": ident, **mapa}
+
+
+def seletor_itens(
+    produtos: pd.DataFrame,
+    state_key: str,
+    key_prefix: str,
+    precos: dict[str, float],
+    rotulo: str = "Produto",
+    ao_adicionar: Callable[[str, float], None] | None = None,
+) -> str:
+    """Linha produto/qtd/preço/Adicionar. Devolve o id do produto selecionado."""
+    prod_map = mapa_rotulos(
+        [
+            (rotulo_produto(r["nome"], r["estoque_atual"], r.get("unidade")), str(r["id"]))
+            for _, r in produtos.iterrows()
+        ]
+    )
+    prod_nome = {str(r["id"]): str(r["nome"]) for _, r in produtos.iterrows()}
+    c1, c2, c3, c4 = st.columns([3, 1, 1.2, 1.2], vertical_alignment="bottom")
+    prod = c1.selectbox(rotulo, list(prod_map.keys()), key=f"{key_prefix}_prod")
+    pid = prod_map[prod]
+    qty = c2.number_input("Qtd", min_value=0.001, value=1.0, step=1.0, key=f"{key_prefix}_qty")
+    preco = c3.number_input(
+        "Preço unitário",
+        min_value=0.0,
+        value=float(precos.get(pid, 0.0)),
+        step=0.01,
+        key=f"{key_prefix}_preco_{pid}_{precos.get(pid, 0.0)}",
+    )
+    if c4.button("Adicionar", type="primary", key=f"{key_prefix}_add", use_container_width=True):
+        if ao_adicionar is not None:
+            ao_adicionar(pid, qty)
+        st.session_state.setdefault(state_key, []).append(
+            {"produto_id": pid, "produto": prod_nome[pid], "quantidade": qty, "preco_unitario": preco}
+        )
+        st.rerun(scope="fragment")
+    return pid
 
 
 def render_linhas(state_key: str, key_prefix: str, rotulo_total: str = "Total") -> float:

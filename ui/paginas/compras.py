@@ -27,35 +27,53 @@ def render() -> None:
 
     row = comp.select_row(df, const.COLS_COMPRA, key=f"cp_table_{filtro}")
     if row is None:
-        st.caption("Selecione uma compra para ver os itens e confirmar o rascunho.")
+        st.caption("Selecione uma compra para ver os itens, editar ou confirmar o rascunho.")
         return
 
     st.caption(f"{row['numero']} · {row['fornecedor']}")
-    comp.show_frame(compras.itens_compra(str(row["id"])), const.COLS_ITEM)
+    itens = compras.itens_compra(str(row["id"]))
+    comp.show_frame(itens, const.COLS_ITEM)
 
     if fmt.codigo(row["status"]) != "Rascunho":
         st.caption(f"Compra {fmt.legenda(row['status'], 'status').lower()}.")
         return
 
-    c1, c2, _ = st.columns([1, 1, 2])
-    if c1.button("Confirmar compra", type="primary", key="cp_confirm"):
+    c1, c2, c3, _ = st.columns([1, 1, 1, 1])
+    if c1.button("Editar compra", key="cp_edit", use_container_width=True):
+        st.session_state.compra_edit_itens = comp.itens_para_estado(itens)
+        _dialog_editar_compra(row)
+    if c2.button("Confirmar compra", type="primary", key="cp_confirm", use_container_width=True):
         try:
             result = compras.confirmar_compra(str(row["id"]), usuario_email=current_email())
-            st.success(f"Compra {result['numero']} confirmada. Estoque atualizado e conta a pagar gerada.")
-            st.rerun()
+            extra = " e conta a pagar gerada" if result.get("conta_pagar_id") else ""
+            comp.sucesso_e_recarregar(
+                f"Compra {result['numero']} confirmada. Estoque atualizado{extra}."
+            )
         except Exception as e:
-            st.error(str(e))
-    if c2.button("Cancelar rascunho", key="cp_cancel"):
+            comp.erro(e)
+    if c3.button("Cancelar rascunho", key="cp_cancel", use_container_width=True):
         try:
             compras.cancelar_compra(str(row["id"]))
-            st.warning("Compra cancelada.")
-            st.rerun()
+            comp.sucesso_e_recarregar("Compra cancelada.", "aviso")
         except Exception as e:
-            st.error(str(e))
+            comp.erro(e)
 
 
 @st.dialog("Nova compra", width="large")
 def _dialog_nova_compra() -> None:
+    _form_compra(None)
+
+
+@st.dialog("Editar compra", width="large")
+def _dialog_editar_compra(compra) -> None:
+    _form_compra(compra)
+
+
+def _form_compra(compra) -> None:
+    editando = compra is not None
+    state_key = "compra_edit_itens" if editando else "compra_itens"
+    kp = f"cpe_{compra['id']}" if editando else "cp"
+
     fornecedores = cadastro.listar_fornecedores()
     produtos = cadastro.listar_produtos()
     if fornecedores.empty or produtos.empty:
@@ -65,65 +83,67 @@ def _dialog_nova_compra() -> None:
     forn_map = const.mapa_rotulos(
         [(str(r["nome"]), str(r["id"])) for _, r in fornecedores.iterrows()]
     )
-    prod_map = const.mapa_rotulos(
-        [
-            (fmt.rotulo_produto(r["nome"], r["estoque_atual"], r.get("unidade")), str(r["id"]))
-            for _, r in produtos.iterrows()
-        ]
-    )
-    prod_nome = {str(r["id"]): str(r["nome"]) for _, r in produtos.iterrows()}
+    if editando:
+        forn_map = comp.incluir_atual(
+            forn_map, compra["fornecedor_id"], compra.get("fornecedor"), "O fornecedor"
+        )
     prod_preco = {str(r["id"]): float(r["preco_custo"]) for _, r in produtos.iterrows()}
+    st.session_state.setdefault(state_key, [])
 
-    if "compra_itens" not in st.session_state:
-        st.session_state.compra_itens = []
-
-    fornecedor = st.selectbox("Fornecedor", list(forn_map.keys()))
-    data_c = st.date_input("Data da compra", value=date.today(), format="DD/MM/YYYY")
-    obs = st.text_input("Observações")
+    if editando:
+        st.caption(f"Compra {compra['numero']}")
+    fornecedor = st.selectbox(
+        "Fornecedor",
+        list(forn_map.keys()),
+        index=comp.indice_de(forn_map, compra["fornecedor_id"]) if editando else 0,
+        key=f"{kp}_forn",
+    )
+    data_c = st.date_input(
+        "Data da compra",
+        value=comp.como_data(compra["data_compra"]) if editando else date.today(),
+        format="DD/MM/YYYY",
+        key=f"{kp}_data",
+    )
+    obs = st.text_input(
+        "Observações",
+        value=fmt.texto(compra.get("observacoes")) if editando else "",
+        key=f"{kp}_obs",
+    )
 
     comp.section_title("Itens")
-    c1, c2, c3, c4 = st.columns([3, 1, 1.2, 1.2], vertical_alignment="bottom")
-    prod = c1.selectbox("Produto", list(prod_map.keys()), key="cp_prod")
-    pid = prod_map[prod]
-    qty = c2.number_input("Qtd", min_value=0.001, value=1.0, step=1.0, key="cp_qty")
-    preco = c3.number_input(
-        "Preço unitário",
-        min_value=0.0,
-        value=prod_preco.get(pid, 0.0),
-        step=0.01,
-        key=f"cp_preco_{pid}",
-    )
-    if c4.button("Adicionar", type="primary", key="cp_add", use_container_width=True):
-        st.session_state.compra_itens.append(
-            {
-                "produto_id": pid,
-                "produto": prod_nome[pid],
-                "quantidade": qty,
-                "preco_unitario": preco,
-            }
-        )
-        st.rerun(scope="fragment")
-
-    itens = st.session_state.compra_itens
-    comp.render_linhas("compra_itens", "cp")
+    comp.seletor_itens(produtos, state_key, kp, prod_preco)
+    itens = st.session_state[state_key]
+    comp.render_linhas(state_key, kp)
 
     col_a, col_b, col_c = st.columns(3)
-    if col_a.button("Limpar itens", disabled=not itens, key="cp_clear"):
-        st.session_state.compra_itens = []
+    if col_a.button("Limpar itens", disabled=not itens, key=f"{kp}_clear"):
+        st.session_state[state_key] = []
         st.rerun(scope="fragment")
-    if col_b.button("Salvar rascunho", type="primary", disabled=not itens, key="cp_save"):
+    salvar_label = "Salvar alterações" if editando else "Salvar rascunho"
+    if col_b.button(salvar_label, type="primary", disabled=not itens, key=f"{kp}_save"):
         try:
-            result = compras.criar_compra(
-                fornecedor_id=forn_map[fornecedor],
-                itens=st.session_state.compra_itens,
-                data_compra=data_c,
-                observacoes=obs,
-                usuario_email=current_email(),
+            if editando:
+                result = compras.atualizar_compra(
+                    str(compra["id"]),
+                    fornecedor_id=forn_map[fornecedor],
+                    itens=itens,
+                    data_compra=data_c,
+                    observacoes=obs,
+                )
+            else:
+                result = compras.criar_compra(
+                    fornecedor_id=forn_map[fornecedor],
+                    itens=itens,
+                    data_compra=data_c,
+                    observacoes=obs,
+                    usuario_email=current_email(),
+                )
+            st.session_state[state_key] = []
+            comp.sucesso_e_recarregar(
+                f"Compra {result['numero']} atualizada." if editando
+                else f"Compra {result['numero']} salva como rascunho."
             )
-            st.session_state.compra_itens = []
-            st.success(f"Compra {result['numero']} salva como rascunho.")
-            st.rerun()
         except Exception as e:
-            st.error(str(e))
-    if col_c.button("Fechar", key="cp_close"):
+            comp.erro(e)
+    if col_c.button("Fechar", key=f"{kp}_close"):
         st.rerun()

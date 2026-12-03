@@ -5,6 +5,7 @@ from typing import Any
 
 from db.connection import get_connection, query_df
 from services.estoque import registrar_movimentacao
+from services.itens import normalizar_itens, proximo_numero, substituir_itens
 
 TIPOS_VENDA = ["Atacado", "Revenda"]
 
@@ -12,7 +13,7 @@ TIPOS_VENDA = ["Atacado", "Revenda"]
 def listar_vendas(status: str | None = None):
     sql = """
         SELECT v.id, v.numero, v.tipo_venda, v.status, v.data_venda, v.valor_total,
-               c.nome AS cliente, v.observacoes, v.created_at
+               v.cliente_id, c.nome AS cliente, v.observacoes, v.created_at
         FROM vendas v
         JOIN clientes c ON c.id = v.cliente_id
         WHERE 1=1
@@ -57,19 +58,6 @@ def itens_venda(venda_id: str):
     )
 
 
-def _proximo_numero(cur) -> str:
-    ano = date.today().year
-    prefixo = f"VD-{ano}-"
-    cur.execute(
-        """
-        SELECT COALESCE(MAX(CAST(SUBSTRING(numero FROM 9) AS INTEGER)), 0) + 1
-        FROM vendas
-        WHERE numero LIKE %s
-        """,
-        (prefixo + "%",),
-    )
-    n = cur.fetchone()[0]
-    return f"{prefixo}{n:03d}"
 
 
 def criar_venda(
@@ -85,26 +73,13 @@ def criar_venda(
     if tipo_venda not in TIPOS_VENDA:
         raise ValueError(f"Tipo de venda inválido: {tipo_venda}")
     data_venda = data_venda or date.today()
-
-    normalizados: list[tuple[Any, float, float]] = []
-    total = 0.0
-    for it in itens:
-        qty = float(it["quantidade"])
-        preco = float(it["preco_unitario"])
-        if qty <= 0:
-            raise ValueError("Quantidade inválida")
-        if preco < 0:
-            raise ValueError("Preço unitário inválido")
-        if not it.get("produto_id"):
-            raise ValueError("Produto obrigatório em cada item")
-        normalizados.append((it["produto_id"], qty, preco))
-        total += qty * preco
+    normalizados, total = normalizar_itens(itens)
 
     with get_connection() as conn:
         with conn.cursor() as cur:
             _assert_cliente_ativo(cur, cliente_id)
             _assert_produtos_ativos(cur, [p for p, _, _ in normalizados])
-            numero = _proximo_numero(cur)
+            numero = proximo_numero(cur, "vendas", "VD")
 
             cur.execute(
                 """
@@ -120,18 +95,51 @@ def criar_venda(
                 ),
             )
             venda_id, numero = cur.fetchone()
-
-            for produto_id, qty, preco in normalizados:
-                cur.execute(
-                    """
-                    INSERT INTO venda_itens
-                        (venda_id, produto_id, quantidade, preco_unitario, subtotal)
-                    VALUES (%s, %s, %s, %s, %s)
-                    """,
-                    (venda_id, produto_id, qty, preco, qty * preco),
-                )
-
+            substituir_itens(cur, "venda_itens", "venda_id", venda_id, normalizados)
             return {"id": str(venda_id), "numero": numero, "valor_total": total}
+
+
+def atualizar_venda(
+    venda_id: str,
+    cliente_id: str,
+    itens: list[dict[str, Any]],
+    tipo_venda: str = "Revenda",
+    data_venda: date | None = None,
+    observacoes: str = "",
+) -> dict:
+    """Reescreve cliente, tipo, data, observações e itens de uma venda em rascunho."""
+    if not itens:
+        raise ValueError("Informe ao menos um item")
+    if tipo_venda not in TIPOS_VENDA:
+        raise ValueError(f"Tipo de venda inválido: {tipo_venda}")
+    normalizados, total = normalizar_itens(itens)
+
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT status, numero FROM vendas WHERE id = %s FOR UPDATE", (venda_id,)
+            )
+            row = cur.fetchone()
+            if not row:
+                raise ValueError("Venda não encontrada")
+            if row[0] != "Rascunho":
+                raise ValueError("Só é possível editar vendas em rascunho")
+            _assert_cliente_ativo(cur, cliente_id)
+            _assert_produtos_ativos(cur, [p for p, _, _ in normalizados])
+            cur.execute(
+                """
+                UPDATE vendas
+                SET cliente_id = %s, tipo_venda = %s, data_venda = %s, valor_total = %s,
+                    observacoes = %s, updated_at = NOW()
+                WHERE id = %s
+                """,
+                (
+                    cliente_id, tipo_venda, data_venda or date.today(), total,
+                    (observacoes or "").strip() or None, venda_id,
+                ),
+            )
+            substituir_itens(cur, "venda_itens", "venda_id", venda_id, normalizados)
+            return {"id": str(venda_id), "numero": row[1], "valor_total": total}
 
 
 def confirmar_venda(venda_id: str, usuario_email: str = "", dias_vencimento: int = 15) -> dict:
@@ -177,24 +185,26 @@ def confirmar_venda(venda_id: str, usuario_email: str = "", dias_vencimento: int
                 (venda_id,),
             )
 
-            venc = (data_venda or date.today()) + timedelta(days=dias_vencimento)
-            cur.execute(
-                """
-                INSERT INTO contas_receber
-                    (cliente_id, venda_id, descricao, valor, vencimento, status)
-                VALUES (%s, %s, %s, %s, %s, 'Aberto')
-                RETURNING id
-                """,
-                (
-                    cliente_id, venda_id,
-                    f"Recebimento venda {numero}", valor_total, venc,
-                ),
-            )
-            cr_id = cur.fetchone()[0]
+            cr_id = None
+            if float(valor_total) > 0:
+                venc = (data_venda or date.today()) + timedelta(days=dias_vencimento)
+                cur.execute(
+                    """
+                    INSERT INTO contas_receber
+                        (cliente_id, venda_id, descricao, valor, vencimento, status)
+                    VALUES (%s, %s, %s, %s, %s, 'Aberto')
+                    RETURNING id
+                    """,
+                    (
+                        cliente_id, venda_id,
+                        f"Recebimento venda {numero}", valor_total, venc,
+                    ),
+                )
+                cr_id = cur.fetchone()[0]
             return {
                 "venda_id": str(venda_id),
                 "numero": numero,
-                "conta_receber_id": str(cr_id),
+                "conta_receber_id": str(cr_id) if cr_id else None,
                 "valor": float(valor_total),
             }
 

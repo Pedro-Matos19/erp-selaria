@@ -35,12 +35,20 @@ def historico(produto_id: Optional[str] = None, limite: int = 200):
     return query_df(sql, params)
 
 
-def _saldo_atual(cur, produto_id: str) -> float:
-    cur.execute("SELECT estoque_atual FROM produtos WHERE id = %s FOR UPDATE", (produto_id,))
+def _qtd(valor: float) -> str:
+    texto = f"{valor:.3f}".rstrip("0").rstrip(".")
+    return texto.replace(".", ",")
+
+
+def _saldo_atual(cur, produto_id: str) -> tuple[float, str]:
+    """Trava a linha do produto e devolve (saldo, nome)."""
+    cur.execute(
+        "SELECT estoque_atual, nome FROM produtos WHERE id = %s FOR UPDATE", (produto_id,)
+    )
     row = cur.fetchone()
     if not row:
         raise ValueError("Produto não encontrado")
-    return float(row[0])
+    return float(row[0]), str(row[1])
 
 
 def registrar_movimentacao(
@@ -59,13 +67,14 @@ def registrar_movimentacao(
         raise ValueError("Quantidade deve ser positiva")
 
     def _run(c):
-        saldo = _saldo_atual(c, produto_id)
+        saldo, nome = _saldo_atual(c, produto_id)
         if tipo == "Saida":
-            if saldo < quantidade:
+            if saldo + 1e-9 < quantidade:
                 raise ValueError(
-                    f"Estoque insuficiente. Disponível: {saldo}, solicitado: {quantidade}"
+                    f"Estoque insuficiente de {nome}: disponível {_qtd(saldo)}, "
+                    f"necessário {_qtd(quantidade)}."
                 )
-            novo = saldo - quantidade
+            novo = max(saldo - quantidade, 0.0)
             c.execute(
                 "UPDATE produtos SET estoque_atual = %s, updated_at = NOW() WHERE id = %s",
                 (novo, produto_id),
@@ -105,25 +114,34 @@ def ajuste_manual(
     nova_quantidade: float,
     observacao: str,
     usuario_email: str = "",
+    cur=None,
 ) -> dict:
+    """Leva o saldo a `nova_quantidade`, registrando a diferença no histórico.
+
+    Com `cur`, roda dentro da transação de quem chamou.
+    """
     if nova_quantidade < 0:
         raise ValueError("Saldo não pode ser negativo")
+
+    def _run(c):
+        atual, _ = _saldo_atual(c, produto_id)
+        diff = nova_quantidade - atual
+        if abs(diff) < 1e-9:
+            return {"saldo_apos": atual, "alterado": False}
+        result = registrar_movimentacao(
+            produto_id=produto_id,
+            tipo="Entrada" if diff > 0 else "Saida",
+            origem="Ajuste_manual",
+            quantidade=abs(diff),
+            observacao=observacao or "Ajuste manual de inventário",
+            usuario_email=usuario_email,
+            cur=c,
+        )
+        result["alterado"] = True
+        return result
+
+    if cur is not None:
+        return _run(cur)
     with get_connection() as conn:
-        with conn.cursor() as cur:
-            atual = _saldo_atual(cur, produto_id)
-            diff = nova_quantidade - atual
-            if diff == 0:
-                return {"saldo_apos": atual, "alterado": False}
-            tipo = "Entrada" if diff > 0 else "Saida"
-            qty = abs(diff)
-            result = registrar_movimentacao(
-                produto_id=produto_id,
-                tipo=tipo,
-                origem="Ajuste_manual",
-                quantidade=qty,
-                observacao=observacao or "Ajuste manual de inventário",
-                usuario_email=usuario_email,
-                cur=cur,
-            )
-            result["alterado"] = True
-            return result
+        with conn.cursor() as c:
+            return _run(c)

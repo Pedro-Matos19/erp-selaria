@@ -84,6 +84,7 @@ COLS_PESSOA = [
     ("nome", "Nome", "text"),
     ("documento", "Documento", "text"),
     ("telefone", "Telefone", "text"),
+    ("telefone", "WhatsApp", "whatsapp"),
     ("email", "E-mail", "text"),
     ("cidade", "Cidade", "text"),
     ("estado", "UF", "text"),

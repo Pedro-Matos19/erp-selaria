@@ -69,6 +69,31 @@ def receber_conta(conta_id: str, data_recebimento: date | None = None) -> None:
         raise ValueError("Conta a receber não encontrada ou já quitada")
 
 
+def _atualizar_conta(tabela: str, conta_id: str, descricao: str, valor: float, vencimento: date) -> None:
+    if not (descricao or "").strip():
+        raise ValueError("Informe a descrição")
+    if float(valor) < 0:
+        raise ValueError("Valor não pode ser negativo")
+    n = execute(
+        f"""
+        UPDATE {tabela}
+        SET descricao = %s, valor = %s, vencimento = %s, updated_at = NOW()
+        WHERE id = %s AND status = 'Aberto'
+        """,
+        (descricao.strip(), valor, vencimento, conta_id),
+    )
+    if n == 0:
+        raise ValueError("Conta não encontrada ou não está aberta")
+
+
+def atualizar_conta_pagar(conta_id: str, descricao: str, valor: float, vencimento: date) -> None:
+    _atualizar_conta("contas_pagar", conta_id, descricao, valor, vencimento)
+
+
+def atualizar_conta_receber(conta_id: str, descricao: str, valor: float, vencimento: date) -> None:
+    _atualizar_conta("contas_receber", conta_id, descricao, valor, vencimento)
+
+
 def cancelar_conta_pagar(conta_id: str) -> None:
     n = execute(
         """

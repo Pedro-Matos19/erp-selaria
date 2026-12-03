@@ -5,6 +5,7 @@ from typing import Any
 
 from db.connection import get_connection, query_df
 from services.estoque import registrar_movimentacao
+from services.itens import normalizar_itens, proximo_numero, substituir_itens
 
 
 TIPOS_SERVICO = ["Ajuste", "Conserto", "Reforma", "Outro"]
@@ -14,7 +15,7 @@ def listar_ordens(status: str | None = None):
     sql = """
         SELECT o.id, o.numero, o.tipo_servico, o.status, o.data_abertura,
                o.data_finalizacao, o.valor_mao_obra, o.valor_pecas, o.valor_total,
-               c.nome AS cliente, o.descricao
+               o.cliente_id, c.nome AS cliente, o.descricao, o.observacoes
         FROM ordens_servico o
         JOIN clientes c ON c.id = o.cliente_id
         WHERE 1=1
@@ -59,19 +60,6 @@ def itens_ordem(ordem_id: str):
     )
 
 
-def _proximo_numero(cur) -> str:
-    ano = date.today().year
-    prefixo = f"OS-{ano}-"
-    cur.execute(
-        """
-        SELECT COALESCE(MAX(CAST(SUBSTRING(numero FROM 9) AS INTEGER)), 0) + 1
-        FROM ordens_servico
-        WHERE numero LIKE %s
-        """,
-        (prefixo + "%",),
-    )
-    n = cur.fetchone()[0]
-    return f"{prefixo}{n:03d}"
 
 
 def criar_ordem(
@@ -89,21 +77,7 @@ def criar_ordem(
         raise ValueError("Descrição obrigatória")
     if float(valor_mao_obra) < 0:
         raise ValueError("Valor de mão de obra inválido")
-    pecas = pecas or []
-
-    normalizados: list[tuple[Any, float, float]] = []
-    valor_pecas = 0.0
-    for it in pecas:
-        qty = float(it["quantidade"])
-        preco = float(it["preco_unitario"])
-        if qty <= 0:
-            raise ValueError("Quantidade de peça inválida")
-        if preco < 0:
-            raise ValueError("Preço unitário de peça inválido")
-        if not it.get("produto_id"):
-            raise ValueError("Produto obrigatório em cada peça")
-        normalizados.append((it["produto_id"], qty, preco))
-        valor_pecas += qty * preco
+    normalizados, valor_pecas = normalizar_itens(pecas or [], nome="peça")
     total = float(valor_mao_obra) + valor_pecas
 
     with get_connection() as conn:
@@ -111,7 +85,7 @@ def criar_ordem(
             _assert_cliente_ativo(cur, cliente_id)
             if normalizados:
                 _assert_produtos_ativos(cur, [p for p, _, _ in normalizados])
-            numero = _proximo_numero(cur)
+            numero = proximo_numero(cur, "ordens_servico", "OS")
 
             cur.execute(
                 """
@@ -128,22 +102,63 @@ def criar_ordem(
                 ),
             )
             ordem_id, numero = cur.fetchone()
-
-            for produto_id, qty, preco in normalizados:
-                cur.execute(
-                    """
-                    INSERT INTO ordem_servico_itens
-                        (ordem_id, produto_id, quantidade, preco_unitario, subtotal)
-                    VALUES (%s, %s, %s, %s, %s)
-                    """,
-                    (ordem_id, produto_id, qty, preco, qty * preco),
-                )
-
+            substituir_itens(cur, "ordem_servico_itens", "ordem_id", ordem_id, normalizados)
             return {
                 "id": str(ordem_id),
                 "numero": numero,
                 "valor_total": total,
             }
+
+
+def atualizar_ordem(
+    ordem_id: str,
+    cliente_id: str,
+    descricao: str,
+    tipo_servico: str = "Ajuste",
+    valor_mao_obra: float = 0,
+    pecas: list[dict[str, Any]] | None = None,
+    observacoes: str = "",
+) -> dict:
+    """Reescreve todos os dados de uma OS aberta ou em andamento (peças incluídas)."""
+    if tipo_servico not in TIPOS_SERVICO:
+        raise ValueError("Tipo de serviço inválido")
+    if not descricao.strip():
+        raise ValueError("Descrição obrigatória")
+    if float(valor_mao_obra) < 0:
+        raise ValueError("Valor de mão de obra inválido")
+    normalizados, valor_pecas = normalizar_itens(pecas or [], nome="peça")
+    total = float(valor_mao_obra) + valor_pecas
+
+    with get_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT status, numero FROM ordens_servico WHERE id = %s FOR UPDATE",
+                (ordem_id,),
+            )
+            row = cur.fetchone()
+            if not row:
+                raise ValueError("OS não encontrada")
+            if row[0] not in ("Aberta", "Em_andamento"):
+                raise ValueError("Só é possível editar OS aberta ou em andamento")
+            _assert_cliente_ativo(cur, cliente_id)
+            if normalizados:
+                _assert_produtos_ativos(cur, [p for p, _, _ in normalizados])
+            cur.execute(
+                """
+                UPDATE ordens_servico
+                SET cliente_id = %s, tipo_servico = %s, descricao = %s,
+                    valor_mao_obra = %s, valor_pecas = %s, valor_total = %s,
+                    observacoes = %s, updated_at = NOW()
+                WHERE id = %s
+                """,
+                (
+                    cliente_id, tipo_servico, descricao.strip(),
+                    valor_mao_obra, valor_pecas, total,
+                    (observacoes or "").strip() or None, ordem_id,
+                ),
+            )
+            substituir_itens(cur, "ordem_servico_itens", "ordem_id", ordem_id, normalizados)
+            return {"id": str(ordem_id), "numero": row[1], "valor_total": total}
 
 
 def iniciar_ordem(ordem_id: str) -> None:
@@ -183,7 +198,7 @@ def finalizar_ordem(ordem_id: str, usuario_email: str = "", dias_vencimento: int
                 (ordem_id,),
             )
             itens = cur.fetchall()
-            _assert_cliente_ativo(cur, str(cliente_id))
+            # Cliente inativado depois da abertura não impede finalizar: o serviço já foi feito.
             if itens:
                 _assert_produtos_ativos(cur, [p for p, _ in itens])
             for produto_id, qty in itens:
@@ -207,24 +222,26 @@ def finalizar_ordem(ordem_id: str, usuario_email: str = "", dias_vencimento: int
                 (ordem_id,),
             )
 
-            venc = date.today() + timedelta(days=dias_vencimento)
-            cur.execute(
-                """
-                INSERT INTO contas_receber
-                    (cliente_id, ordem_id, descricao, valor, vencimento, status)
-                VALUES (%s, %s, %s, %s, %s, 'Aberto')
-                RETURNING id
-                """,
-                (
-                    cliente_id, ordem_id,
-                    f"Recebimento {numero}", valor_total, venc,
-                ),
-            )
-            cr_id = cur.fetchone()[0]
+            cr_id = None
+            if float(valor_total) > 0:
+                venc = date.today() + timedelta(days=dias_vencimento)
+                cur.execute(
+                    """
+                    INSERT INTO contas_receber
+                        (cliente_id, ordem_id, descricao, valor, vencimento, status)
+                    VALUES (%s, %s, %s, %s, %s, 'Aberto')
+                    RETURNING id
+                    """,
+                    (
+                        cliente_id, ordem_id,
+                        f"Recebimento {numero}", valor_total, venc,
+                    ),
+                )
+                cr_id = cur.fetchone()[0]
             return {
                 "ordem_id": str(ordem_id),
                 "numero": numero,
-                "conta_receber_id": str(cr_id),
+                "conta_receber_id": str(cr_id) if cr_id else None,
                 "valor": float(valor_total),
             }
 

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import streamlit as st
 import streamlit.components.v1 as components
 
@@ -203,8 +205,21 @@ _CSS = """
   }
   [class*="st-key-shcard_"] [data-testid="stBaseButton-tertiary"]:hover { color: #F2C08E !important; text-decoration: underline; }
 
+  [data-testid="stToastContainer"] { z-index: 100001 !important; }
+  [data-testid="stToast"] {
+    background: var(--sh-couro-2) !important; color: var(--sh-tinta) !important;
+    border: 1px solid var(--sh-costura) !important; border-left: 3px solid var(--sh-latao) !important;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45) !important;
+  }
+
   .sh-total { margin: 0.35rem 0 0.85rem; color: var(--sh-tinta); font-size: 0.95rem; }
   .sh-total strong { font-size: 1.2rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+  /* formulário de cliente/fornecedor: mensagens sob o campo não empurram a linha */
+  .st-key-sh_form_pessoa [data-testid="stHorizontalBlock"] { align-items: flex-start !important; }
+  .st-key-sh_form_pessoa [data-testid="stButtonGroup"] button { min-height: 2.5rem; }
+  .sh-campo-msg { margin: -0.6rem 0 0.6rem; font-size: 0.8rem; line-height: 1.35; color: var(--sh-gasto); }
+  .sh-campo-msg.sh-erro { color: var(--sh-negativo); }
+  .sh-campo-msg.sh-aviso { color: var(--sh-alerta); }
 
   @media (max-width: 1100px) {
     .sh-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -283,6 +298,84 @@ _LOADER_HTML = """
 """
 
 
+# Máscara enquanto digita (CPF, CNPJ, CEP, telefone). O campo é reconhecido pelo
+# placeholder; "#" aceita dígito e "A" letra ou dígito (CNPJ alfanumérico).
+# O código roda no documento pai, não no iframe, para sobreviver aos reruns.
+_MASCARAS_JS = r"""
+(function () {
+  var MASCARAS = {
+    "000.000.000-00": "###.###.###-##",
+    "00.000.000/0000-00": "AA.AAA.AAA/AAAA-##",
+    "00000-000": "#####-###",
+    "(87) 99900-1122": "tel"
+  };
+  var setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+
+  function limpar(v, alnum) {
+    return alnum ? v.toUpperCase().replace(/[^0-9A-Z]/g, "") : v.replace(/\D/g, "");
+  }
+  function formatar(valor, padrao) {
+    var alnum = padrao.indexOf("A") >= 0;
+    var chars = limpar(valor, alnum);
+    if (padrao === "tel") {
+      if (chars.length > 11 && chars.indexOf("55") === 0) chars = chars.slice(2);
+      chars = chars.slice(0, 11);
+      padrao = chars.length > 10 ? "(##) #####-####" : "(##) ####-####";
+    }
+    var out = "", i = 0;
+    for (var p = 0; p < padrao.length && i < chars.length; p++) {
+      var slot = padrao[p];
+      if (slot === "#" || slot === "A") {
+        while (i < chars.length && !(slot === "A" || /[0-9]/.test(chars[i]))) i++;
+        if (i >= chars.length) break;
+        out += chars[i++];
+      } else {
+        out += slot;
+      }
+    }
+    return out.replace(/[^0-9A-Z]+$/, "");
+  }
+  function posicao(texto, n) {
+    if (n <= 0) return 0;
+    for (var j = 0, k = 0; j < texto.length; j++) {
+      if (/[0-9A-Za-z]/.test(texto[j]) && ++k === n) return j + 1;
+    }
+    return texto.length;
+  }
+  function padraoDe(el) {
+    return el && el.tagName === "INPUT" ? MASCARAS[el.getAttribute("placeholder")] : null;
+  }
+
+  document.addEventListener("input", function (e) {
+    var el = e.target, padrao = padraoDe(el);
+    if (!padrao) return;
+    var antes = el.value;
+    var alnum = padrao.indexOf("A") >= 0;
+    var cursor = el.selectionStart == null ? antes.length : el.selectionStart;
+    var n = limpar(antes.slice(0, cursor), alnum).length;
+    var novo = formatar(antes, padrao);
+    if (novo === antes) return;
+    // setter nativo: o React enxerga a mudança e guarda o valor já formatado
+    setter.call(el, novo);
+    var pos = posicao(novo, n);
+    try { el.setSelectionRange(pos, pos); } catch (_) {}
+  }, true);
+
+  document.addEventListener("focusin", function (e) {
+    var padrao = padraoDe(e.target);
+    if (padrao && padrao.indexOf("A") < 0) e.target.setAttribute("inputmode", "numeric");
+  }, true);
+})();
+"""
+
+_MASCARAS_HTML = (
+    "<script>(function(){var d=window.parent.document;"
+    "if(d.getElementById('sh-mascaras-v1'))return;"
+    "var s=d.createElement('script');s.id='sh-mascaras-v1';"
+    f"s.textContent={json.dumps(_MASCARAS_JS)};d.head.appendChild(s);}})();</script>"
+)
+
+
 def inject_styles() -> None:
     st.markdown(_CSS, unsafe_allow_html=True)
-    components.html(_LOADER_HTML, height=0, scrolling=False)
+    components.html(_LOADER_HTML + _MASCARAS_HTML, height=0, scrolling=False)

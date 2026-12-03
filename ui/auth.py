@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 import streamlit as st
 
 from db.connection import execute_returning, query_df
@@ -64,7 +66,8 @@ def _upsert_usuario(email: str, nome: str, google_sub: str | None) -> None:
                 (nome, email),
             )
     except Exception:
-        pass
+        # Não impede o acesso, mas registra para não sumir em silêncio.
+        logging.getLogger("selaria").warning("Falha ao registrar usuário %s", email, exc_info=True)
 
 
 def logout_button() -> None:
