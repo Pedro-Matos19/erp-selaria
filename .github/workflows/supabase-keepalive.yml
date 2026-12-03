@@ -1,0 +1,26 @@
+name: Supabase keep-alive
+
+on:
+  schedule:
+    # A cada 3 dias, às 09:00h
+    - cron: "0 12 */3 * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar dependência
+        run: pip install psycopg2-binary
+
+      - name: Consultar o banco
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python scripts/keepalive.py
