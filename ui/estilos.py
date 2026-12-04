@@ -181,8 +181,26 @@ _CSS = """
     border-radius: 0.75rem !important;
     min-width: 0;
   }
-  .sh-metric { padding: 0.9rem 1.1rem 1rem; }
-  .sh-metric span, .sh-card-label { display: block; color: var(--sh-gasto); font-size: 0.85rem; line-height: 1.3; }
+  .sh-metric { position: relative; padding: 0.9rem 1.1rem 1rem; }
+  .sh-metric:hover, .sh-metric:focus-within { z-index: 5; }
+  .sh-metric-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.5rem; }
+  .sh-metric-label, .sh-card-label { display: block; color: var(--sh-gasto); font-size: 0.85rem; line-height: 1.3; }
+  .sh-help {
+    position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center;
+    width: 1.15rem; height: 1.15rem; margin-top: 0.05rem; border-radius: 50%;
+    border: 1px solid var(--sh-costura); color: var(--sh-latao); background: transparent;
+    font-size: 0.72rem; font-weight: 700; line-height: 1; cursor: help;
+  }
+  .sh-help:focus { outline: 2px solid var(--sh-latao); outline-offset: 2px; }
+  .sh-tip {
+    position: absolute; top: calc(100% + 0.4rem); right: 0; z-index: 6;
+    width: max-content; max-width: 16rem; padding: 0.5rem 0.65rem; border-radius: 0.45rem;
+    background: #101722; color: var(--sh-tinta); border: 1px solid var(--sh-costura);
+    font-size: 0.78rem; font-weight: 500; line-height: 1.4; text-align: left; white-space: normal;
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.4);
+    opacity: 0; visibility: hidden; pointer-events: none;
+  }
+  .sh-help:hover .sh-tip, .sh-help:focus .sh-tip { opacity: 1; visibility: visible; }
   .sh-metric strong, .sh-card-value {
     display: block; margin-top: 0.3rem; color: var(--sh-tinta);
     font-family: var(--sh-sans); font-size: 1.5rem; font-weight: 600; letter-spacing: -0.02em;

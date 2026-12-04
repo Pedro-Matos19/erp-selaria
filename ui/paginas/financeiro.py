@@ -70,22 +70,26 @@ def render() -> None:
 
     comp.metric_cards(
         [
-            ("Saldo em caixa", fmt.format_brl(resumo["saldo_caixa"]), tom(resumo["saldo_caixa"])),
-            ("A receber", fmt.format_brl(resumo["a_receber"]), "default"),
-            ("A pagar", fmt.format_brl(resumo["a_pagar"]), "default"),
+            ("Saldo em caixa", fmt.format_brl(resumo["saldo_caixa"]), tom(resumo["saldo_caixa"]),
+             "Dinheiro que já entrou menos o que já saiu. É o caixa realizado."),
+            ("A receber", fmt.format_brl(resumo["a_receber"]), "default",
+             "Contas de clientes ainda em aberto, de vendas e de serviços."),
+            ("A pagar", fmt.format_brl(resumo["a_pagar"]), "default",
+             "Contas de fornecedores e despesas que ainda não foram pagas."),
             ("Saldo projetado", fmt.format_brl(resumo["saldo_projetado"]),
-             tom(resumo["saldo_projetado"])),
+             tom(resumo["saldo_projetado"]),
+             "Saldo em caixa, mais o que falta receber, menos o que falta pagar."),
             ("Recebimentos atrasados", fmt.format_brl(resumo["vencido_receber"]),
-             tom(resumo["vencido_receber"], alerta=True)),
+             tom(resumo["vencido_receber"], alerta=True),
+             "Valores a receber cujo vencimento já passou."),
             ("Pagamentos atrasados", fmt.format_brl(resumo["vencido_pagar"]),
-             tom(resumo["vencido_pagar"], alerta=True)),
-            ("Recebido no mês", fmt.format_brl(resumo["recebido_mes"]), "default"),
-            ("Pago no mês", fmt.format_brl(resumo["pago_mes"]), "default"),
+             tom(resumo["vencido_pagar"], alerta=True),
+             "Valores a pagar cujo vencimento já passou."),
+            ("Recebido no mês", fmt.format_brl(resumo["recebido_mes"]), "default",
+             "O que entrou no caixa neste mês."),
+            ("Pago no mês", fmt.format_brl(resumo["pago_mes"]), "default",
+             "O que saiu do caixa neste mês."),
         ]
-    )
-    st.caption(
-        "Saldo em caixa = tudo o que foi recebido menos tudo o que foi pago. "
-        "Saldo projetado = caixa + a receber − a pagar."
     )
 
     tab_pagar, tab_receber, tab_fluxo = st.tabs(
@@ -123,7 +127,6 @@ def _contas(lado: _Lado) -> None:
 
     row = comp.select_row(df, lado.colunas, key=f"{lado.prefix}_table_{filtro}")
     if row is None:
-        st.caption("Selecione uma conta para ver o histórico, registrar a baixa, editar ou cancelar.")
         return
 
     origem = "gerada automaticamente" if bool(row["vinculada"]) else "lançamento avulso"
@@ -221,7 +224,7 @@ def _dialog_editar_conta(lado: _Lado, row) -> None:
         c1, c2 = st.columns(2)
         valor = c1.number_input(
             "Valor", min_value=0.0, value=float(row["valor"]), step=0.01, disabled=vinculada,
-            help="O valor de conta gerada por compra, venda ou OS segue o documento de origem."
+            help="O valor de conta gerada por compra, venda ou ordem de serviço segue o documento de origem."
             if vinculada else None,
         )
         vencimento = c2.date_input(

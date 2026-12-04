@@ -13,13 +13,15 @@ from ui.auth import current_email
 def render() -> None:
     comp.page_header("Cadastro")
 
-    tab_cli, tab_forn, tab_prod = st.tabs(["Clientes", "Fornecedores", "Produtos"])
+    tab_pessoas, tab_produtos = st.tabs(["Pessoas", "Produtos"])
 
-    with tab_cli:
-        _clientes()
-    with tab_forn:
-        _fornecedores()
-    with tab_prod:
+    with tab_pessoas:
+        tab_cli, tab_forn = st.tabs(["Clientes", "Fornecedores"])
+        with tab_cli:
+            _clientes()
+        with tab_forn:
+            _fornecedores()
+    with tab_produtos:
         _produtos()
 
 
@@ -317,7 +319,6 @@ def _lista_pessoas(tipo: str) -> None:
 
     row = comp.select_row(df, const.COLS_PESSOA, key=f"{plural}_table_{situacao}")
     if row is None:
-        st.caption("Selecione uma linha para editar.")
         return
     c_edit, c_zap, _ = st.columns([1, 1, 2])
     if c_edit.button(f"Editar {tipo}", type="primary", key=f"btn_edit_{tipo}", use_container_width=True):
@@ -411,7 +412,6 @@ def _produtos() -> None:
 
     row = comp.select_row(df, const.COLS_PRODUTO, key=f"prod_table_{situacao}_{cat_f}")
     if row is None:
-        st.caption("Selecione uma linha para editar.")
         return
     if st.button("Editar produto", type="primary", key="btn_edit_prod"):
         pf.dialog_editar_produto(str(row["id"]))

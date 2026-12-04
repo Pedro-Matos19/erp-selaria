@@ -178,12 +178,24 @@ def go(page: str) -> None:
     st.rerun()
 
 
-def metric_cards(items: list[tuple[str, str, str]]) -> None:
+def metric_cards(items: list[tuple]) -> None:
+    """Cartões de número. O quarto item, se vier, é o texto do ponto de interrogação."""
     cards = []
-    for label, value, tone in items:
+    for item in items:
+        label, value, tone = item[0], item[1], item[2]
+        ajuda = item[3] if len(item) > 3 else ""
         cls = "sh-metric" if tone == "default" else f"sh-metric sh-metric-{tone}"
+        ajuda_html = ""
+        if ajuda:
+            texto = html.escape(ajuda)
+            ajuda_html = (
+                f'<span class="sh-help" tabindex="0" role="button" '
+                f'aria-label="O que significa {html.escape(label)}">?'
+                f'<span class="sh-tip">{texto}</span></span>'
+            )
         cards.append(
-            f'<div class="{cls}"><span>{html.escape(label)}</span>'
+            f'<div class="{cls}"><div class="sh-metric-top">'
+            f'<span class="sh-metric-label">{html.escape(label)}</span>{ajuda_html}</div>'
             f"<strong>{html.escape(value)}</strong></div>"
         )
     st.markdown(f'<div class="sh-metrics">{"".join(cards)}</div>', unsafe_allow_html=True)
@@ -202,6 +214,11 @@ def _column_config(columns: list[tuple[str, str, str]]) -> dict:
     return config
 
 
+def _altura_tabela(n: int) -> int:
+    """Cresce com as linhas e mostra cerca de 18 sem rolagem interna."""
+    return min(38 * (n + 1) + 8, 740)
+
+
 def show_frame(df: pd.DataFrame, columns: list[tuple[str, str, str]]) -> None:
     if df is None or df.empty:
         return
@@ -210,6 +227,7 @@ def show_frame(df: pd.DataFrame, columns: list[tuple[str, str, str]]) -> None:
         use_container_width=True,
         hide_index=True,
         column_config=_column_config(columns),
+        height=_altura_tabela(len(df)),
     )
 
 
@@ -217,7 +235,7 @@ def select_row(
     df: pd.DataFrame,
     columns: list[tuple[str, str, str]],
     key: str,
-    height: int | str = "auto",
+    height: int | str | None = None,
 ):
     src = df.reset_index(drop=True)
     event = st.dataframe(
@@ -228,7 +246,7 @@ def select_row(
         on_select="rerun",
         selection_mode="single-row",
         key=key,
-        height=height,
+        height=_altura_tabela(len(src)) if height is None else height,
     )
     rows = []
     if event is not None and getattr(event, "selection", None) is not None:

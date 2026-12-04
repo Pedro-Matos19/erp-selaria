@@ -28,7 +28,6 @@ def render() -> None:
 
     row = comp.select_row(df, const.COLS_VENDA, key=f"vd_table_{filtro}")
     if row is None:
-        st.caption("Selecione uma venda para ver os itens, editar ou confirmar o orçamento.")
         return
 
     st.caption(f"{row['numero']} · {row['cliente']} · {fmt.texto(row['tipo_venda'])}")

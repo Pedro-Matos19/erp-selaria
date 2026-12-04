@@ -8,24 +8,26 @@ from ui.auth import current_email
 
 
 def render() -> None:
-    comp.page_header("Operacional")
+    comp.page_header(
+        "Ordens de serviço",
+        "Ajuste, conserto e reforma de arreios e equipamentos na oficina.",
+    )
 
     top_l, top_r = st.columns([3, 1], vertical_alignment="bottom")
     with top_l:
         filtro = st.selectbox("Status", const.STATUS_OS, key="os_status_f")
     with top_r:
-        if st.button("Nova OS", type="primary", use_container_width=True, key="btn_nova_os"):
+        if st.button("Nova ordem", type="primary", use_container_width=True, key="btn_nova_os"):
             _dialog_nova_os()
 
     codigo = const.status_os_codigo(filtro)
     df = operacional.listar_ordens(None if codigo == "todos" else codigo)
     if df.empty:
-        comp.empty_state("Nenhuma ordem de serviço", "Clique em Nova OS para abrir uma ordem.")
+        comp.empty_state("Nenhuma ordem de serviço", "Clique em Nova ordem para abrir uma.")
         return
 
     row = comp.select_row(df, const.COLS_OS, key=f"os_table_{filtro}")
     if row is None:
-        st.caption("Selecione uma ordem para ver as peças, editar ou atualizar o status.")
         return
 
     status = fmt.codigo(row["status"])
@@ -50,28 +52,30 @@ def render() -> None:
         return
 
     c1, c2, c3, c4 = st.columns(4)
-    if c1.button("Editar OS", key="os_edit", use_container_width=True):
+    if c1.button("Editar", key="os_edit", use_container_width=True):
         st.session_state.os_edit_pecas = comp.itens_para_estado(pecas)
         _dialog_editar_os(row)
-    if status == "Aberta" and c2.button("Iniciar OS", key="os_start", use_container_width=True):
+    if status == "Aberta" and c2.button("Iniciar", key="os_start", use_container_width=True):
         try:
             operacional.iniciar_ordem(str(row["id"]), usuario_email=current_email())
-            comp.sucesso_e_recarregar(f"OS {row['numero']} em andamento.")
+            comp.sucesso_e_recarregar(f"Ordem {row['numero']} em andamento.")
         except Exception as e:
             comp.erro(e)
-    if c3.button("Finalizar OS", type="primary", key="os_finish", use_container_width=True):
+    if c3.button("Finalizar", type="primary", key="os_finish", use_container_width=True):
         try:
             result = operacional.finalizar_ordem(str(row["id"]), usuario_email=current_email())
             extra = " e conta a receber gerada" if result.get("conta_receber_id") else ""
-            comp.sucesso_e_recarregar(f"OS {result['numero']} finalizada. Peças consumidas{extra}.")
+            comp.sucesso_e_recarregar(
+                f"Ordem {result['numero']} finalizada. Peças consumidas{extra}."
+            )
         except Exception as e:
             comp.erro(e)
-    if c4.button("Cancelar OS", key="os_cancel", use_container_width=True):
+    if c4.button("Cancelar", key="os_cancel", use_container_width=True):
         ordem_id = str(row["id"])
         comp.dialog_cancelar(
-            f"OS {row['numero']} · {row['cliente']}",
+            f"Ordem {row['numero']} · {row['cliente']}",
             lambda motivo: operacional.cancelar_ordem(ordem_id, current_email(), motivo),
-            f"OS {row['numero']} cancelada.",
+            f"Ordem {row['numero']} cancelada.",
         )
 
 
@@ -93,7 +97,7 @@ def _form_os(ordem) -> None:
     clientes = cadastro.listar_clientes()
     produtos = cadastro.listar_produtos()
     if clientes.empty:
-        st.warning("Cadastre clientes antes de abrir uma OS.")
+        st.warning("Cadastre clientes antes de abrir uma ordem de serviço.")
         return
 
     cli_map = const.mapa_rotulos(
@@ -109,7 +113,7 @@ def _form_os(ordem) -> None:
     )
 
     if editando:
-        st.caption(f"OS {ordem['numero']}")
+        st.caption(f"Ordem {ordem['numero']}")
     cliente = st.selectbox(
         "Cliente",
         list(cli_map.keys()),
@@ -152,12 +156,12 @@ def _form_os(ordem) -> None:
     total_pecas = comp.render_linhas(state_key, kp, rotulo_total="Peças")
     total_os = total_pecas + float(mao_obra)
     st.markdown(
-        f'<p class="sh-total">Total da OS <strong>{fmt.format_brl(total_os)}</strong></p>',
+        f'<p class="sh-total">Total da ordem <strong>{fmt.format_brl(total_os)}</strong></p>',
         unsafe_allow_html=True,
     )
 
     col_a, col_b = st.columns(2)
-    if col_a.button("Salvar alterações" if editando else "Abrir OS", type="primary", key=f"{kp}_save"):
+    if col_a.button("Salvar alterações" if editando else "Abrir ordem", type="primary", key=f"{kp}_save"):
         if not descricao.strip():
             comp.erro("Informe a descrição do serviço.")
         else:
@@ -174,11 +178,11 @@ def _form_os(ordem) -> None:
                     result = operacional.atualizar_ordem(
                         str(ordem["id"]), **dados, usuario_email=current_email()
                     )
-                    msg = f"OS {result['numero']} atualizada."
+                    msg = f"Ordem {result['numero']} atualizada."
                 else:
                     result = operacional.criar_ordem(**dados, usuario_email=current_email())
                     msg = (
-                        f"OS {result['numero']} aberta. "
+                        f"Ordem {result['numero']} aberta. "
                         f"Total {fmt.format_brl(result['valor_total'])}."
                     )
                 st.session_state[state_key] = []
