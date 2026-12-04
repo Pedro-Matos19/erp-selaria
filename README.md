@@ -14,12 +14,14 @@ Documentação técnica: [`docs/DOCUMENTACAO_1VA.md`](docs/DOCUMENTACAO_1VA.md)
 
 | Módulo | Função |
 |---|---|
-| Cadastro | Clientes, fornecedores e produtos |
-| Compras | Aquisições → entrada de estoque + contas a pagar |
-| Vendas | Vendas → saída de estoque + contas a receber |
-| Estoque | Saldos, histórico imutável e ajustes manuais |
-| Operacional | Ordens de serviço (ajuste/conserto/reforma) |
-| Financeiro | Contas a pagar/receber e consolidação |
+| Cadastro | Clientes, fornecedores e produtos (com localização no estoque) |
+| Compras | Pedido → confirmação na chegada → entrada de estoque + conta a pagar |
+| Vendas | Orçamento → venda → saída de estoque + conta a receber + comprovante |
+| Estoque | Saldos, mínimo, histórico imutável e ajustes com motivo |
+| Operacional | Ordens de serviço (ajuste/conserto/reforma) + comprovante |
+| Financeiro | Contas por categoria, despesas/receitas avulsas, baixa com data e fluxo de caixa |
+
+Toda mudança de estado fica registrada em `historico_eventos` (quem, quando, de/para).
 
 ---
 
@@ -38,8 +40,16 @@ Documentação técnica: [`docs/DOCUMENTACAO_1VA.md`](docs/DOCUMENTACAO_1VA.md)
 2. Em **Project Settings → Database → Connection string → URI**, copie a URL  
    (`postgresql://…@…supabase.com:5432/postgres` ou pooler na porta `6543`).
 3. No **SQL Editor**, execute nesta ordem:
-   - `sql/schema.sql`
-   - `sql/seed.sql`
+   - `sql/schema.sql` (estrutura completa, inclusive RLS)
+   - `sql/seed.sql` (clientes, fornecedores e produtos)
+4. Gere o histórico de 12 meses (compras, vendas, OS, financeiro) para a análise da 2ª VA:
+
+```powershell
+python scripts/gerar_historico.py --simular     # só mostra o resumo
+python scripts/gerar_historico.py --confirmar   # grava (apaga o histórico operacional anterior)
+```
+
+Bancos criados antes desta versão: aplique as migrações de `sql/migracoes/` em ordem.
 
 ---
 
@@ -59,7 +69,7 @@ Edite `.streamlit/secrets.toml` e preencha `DATABASE_URL` com a URI do Supabase.
 streamlit run app.py
 ```
 
-Sem a seção `[auth]` completa, o app abre em **modo desenvolvimento** (usuário simulado `dev@selaria.local`), útil para testar os módulos.
+Para testar localmente sem login Google, adicione `MODO_DESENVOLVIMENTO = true` ao `secrets.toml` local. Sem `[auth]` e sem essa chave, o app **não abre** (falha fechada). Nunca ligue esse modo no Streamlit Cloud.
 
 ---
 
@@ -73,6 +83,9 @@ Sem a seção `[auth]` completa, o app abre em **modo desenvolvimento** (usuári
 4. Preencha no `secrets.toml` (local) e nos **Secrets** do Streamlit Cloud:
 
 ```toml
+[acesso]
+emails = ["seu-email@gmail.com", "email-do-professor@ufape.edu.br"]  # ou "@ufape.edu.br"
+
 [auth]
 redirect_uri = "https://SEU-APP.streamlit.app/oauth2callback"
 cookie_secret = "um-segredo-longo-aleatorio"
@@ -80,6 +93,10 @@ client_id = ".....apps.googleusercontent.com"
 client_secret = "...."
 server_metadata_url = "https://accounts.google.com/.well-known/openid-configuration"
 ```
+
+Só entram as contas listadas em `[acesso].emails` (e-mails ou domínios começando com `@`). Usuários desativados na tabela `usuarios` (`ativo = false`) são bloqueados.
+
+Gere o `cookie_secret` com `python -c "import secrets; print(secrets.token_hex(32))"`.
 
 Referência: [Streamlit Authentication](https://docs.streamlit.io/develop/concepts/connections/authentication)
 
@@ -103,8 +120,11 @@ git push -u origin main
 
 1. Acesse [share.streamlit.io](https://share.streamlit.io) e entre com GitHub.
 2. **New app** → repositório `erp-selaria`, branch `main`, arquivo `app.py`.
-3. Em **Advanced settings → Secrets**, cole `DATABASE_URL` e a seção `[auth]` completa.
-4. Deploy. A URL será algo como `https://erp-selaria-xxxx.streamlit.app`.
+3. Em **Advanced settings → Python version**, escolha 3.12.
+4. Em **Advanced settings → Secrets**, cole `DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `[acesso]` e `[auth]`.
+   - Use a connection string **Session pooler** do Supabase (`…pooler.supabase.com`). A conexão direta `db.<ref>.supabase.co` é só IPv6 e não funciona no Streamlit Cloud.
+   - Em `[auth]`, `redirect_uri` deve ser `https://SEU-APP.streamlit.app/oauth2callback`, e essa mesma URL precisa estar cadastrada no Google Cloud.
+5. Deploy. A URL será algo como `https://erp-selaria-xxxx.streamlit.app`.
 
 ---
 
@@ -115,7 +135,7 @@ erp-selaria/
   app.py              # Entrada / navegação Streamlit
   requirements.txt
   db/                 # Conexão PostgreSQL
-  services/           # Regras de negócio integradas
+  services/           # Regras de negócio integradas (+ auditoria e comprovantes)
   ui/                 # Interface Streamlit
     paginas/          # Uma tela por módulo (inicio, cadastro, compras...)
     componentes.py    # Cabeçalho, navegação, tabelas, cards
@@ -123,7 +143,7 @@ erp-selaria/
     formatacao.py     # Moeda, quantidade e datas
     estilos.py        # CSS e loader de página
     auth.py           # Login Google
-  scripts/            # Keep-alive do Supabase e envio de fotos
+  scripts/            # Gerador de histórico, keep-alive do Supabase, envio de fotos
   sql/                # schema.sql, seed.sql, reset.sql
     migracoes/        # Alterações incrementais do banco
   docs/               # Documentação 1ª VA
@@ -134,9 +154,10 @@ erp-selaria/
 
 ## Demonstração sugerida (fluxo completo)
 
-1. **Cadastro** → conferir produtos do seed  
+1. **Cadastro** → cadastrar cliente e produto (com localização)  
 2. **Compras** → nova compra → confirmar → estoque sobe / financeiro gera a pagar  
-3. **Vendas** → nova venda → confirmar → estoque desce / financeiro gera a receber  
-4. **Operacional** → abrir OS com peças → finalizar → peças consumidas + a receber  
-5. **Estoque** → saldos e histórico de movimentações  
-6. **Financeiro** → quitar/receber e ver consolidação do mês  
+3. **Vendas** → novo orçamento → confirmar → estoque desce / a receber / baixar comprovante  
+4. **Operacional** → abrir OS com peças → iniciar → finalizar → peças consumidas + a receber  
+5. **Estoque** → saldos, abaixo do mínimo e histórico de movimentações  
+6. **Financeiro** → registrar recebimento, lançar despesa avulsa e ver o fluxo de caixa  
+7. Em qualquer documento → **Histórico do documento** mostra quem fez o quê e quando  

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import streamlit as st
 
-from services import cadastro, operacional
+from services import cadastro, comprovante, operacional
 from ui import componentes as comp, constantes as const, formatacao as fmt
 from ui.auth import current_email
 
@@ -34,7 +34,17 @@ def render() -> None:
         st.write(row["descricao"])
     pecas = operacional.itens_ordem(str(row["id"]))
     comp.show_frame(pecas, const.COLS_ITEM)
+    comp.historico_documento("ordem_servico", str(row["id"]))
 
+    if status == "Finalizada":
+        try:
+            nome, conteudo = comprovante.comprovante_ordem(str(row["id"]))
+            st.download_button(
+                "Baixar comprovante", conteudo, file_name=nome, mime="text/html",
+                key="os_comprovante", help="Abra o arquivo no navegador para imprimir ou salvar em PDF.",
+            )
+        except Exception as e:
+            comp.erro(e)
     if status not in {"Aberta", "Em_andamento"}:
         st.caption("Esta ordem não tem ações pendentes.")
         return
@@ -45,7 +55,7 @@ def render() -> None:
         _dialog_editar_os(row)
     if status == "Aberta" and c2.button("Iniciar OS", key="os_start", use_container_width=True):
         try:
-            operacional.iniciar_ordem(str(row["id"]))
+            operacional.iniciar_ordem(str(row["id"]), usuario_email=current_email())
             comp.sucesso_e_recarregar(f"OS {row['numero']} em andamento.")
         except Exception as e:
             comp.erro(e)
@@ -57,11 +67,12 @@ def render() -> None:
         except Exception as e:
             comp.erro(e)
     if c4.button("Cancelar OS", key="os_cancel", use_container_width=True):
-        try:
-            operacional.cancelar_ordem(str(row["id"]))
-            comp.sucesso_e_recarregar(f"OS {row['numero']} cancelada.", "aviso")
-        except Exception as e:
-            comp.erro(e)
+        ordem_id = str(row["id"])
+        comp.dialog_cancelar(
+            f"OS {row['numero']} · {row['cliente']}",
+            lambda motivo: operacional.cancelar_ordem(ordem_id, current_email(), motivo),
+            f"OS {row['numero']} cancelada.",
+        )
 
 
 @st.dialog("Nova ordem de serviço", width="large")
@@ -160,7 +171,9 @@ def _form_os(ordem) -> None:
                     observacoes=obs,
                 )
                 if editando:
-                    result = operacional.atualizar_ordem(str(ordem["id"]), **dados)
+                    result = operacional.atualizar_ordem(
+                        str(ordem["id"]), **dados, usuario_email=current_email()
+                    )
                     msg = f"OS {result['numero']} atualizada."
                 else:
                     result = operacional.criar_ordem(**dados, usuario_email=current_email())

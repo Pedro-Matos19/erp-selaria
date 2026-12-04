@@ -1,4 +1,7 @@
+DROP VIEW IF EXISTS vw_fluxo_caixa;
+
 DROP TABLE IF EXISTS
+    historico_eventos,
     contas_receber,
     contas_pagar,
     estoque_movimentacoes,
@@ -12,6 +15,8 @@ DROP TABLE IF EXISTS
     fornecedores,
     clientes
 CASCADE;
+
+DROP FUNCTION IF EXISTS bloquear_alteracao_historico();
 
 DROP TYPE IF EXISTS
     categoria_produto,

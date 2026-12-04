@@ -7,7 +7,7 @@ from db.connection import execute, execute_returning, get_connection, query_df
 
 def listar_saldos(abaixo_minimo: bool = False):
     sql = """
-        SELECT id, foto_path, nome, categoria, unidade, estoque_atual, estoque_minimo,
+        SELECT id, foto_path, nome, categoria, unidade, localizacao, estoque_atual, estoque_minimo,
                preco_custo, preco_atacado, preco_revenda,
                (estoque_atual <= estoque_minimo) AS abaixo_minimo
         FROM produtos

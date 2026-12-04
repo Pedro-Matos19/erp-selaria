@@ -182,7 +182,7 @@ def listar_produtos(apenas_ativos: bool = True, categoria: Optional[str] = None)
 
 
 _PRODUTO_CAMPOS = {
-    "nome", "categoria", "descricao", "unidade",
+    "nome", "categoria", "descricao", "unidade", "localizacao",
     "preco_custo", "preco_atacado", "preco_revenda", "estoque_minimo", "ativo",
     "foto_path",
 }
@@ -207,6 +207,8 @@ def _validar_produto(cols: dict[str, Any]) -> dict[str, Any]:
         saida["unidade"] = str(saida["unidade"] or "").strip().upper() or "UN"
     if "descricao" in saida:
         saida["descricao"] = str(saida["descricao"] or "").strip() or None
+    if "localizacao" in saida:
+        saida["localizacao"] = str(saida["localizacao"] or "").strip().upper() or None
     for campo, rotulo in _PRODUTO_VALORES.items():
         if campo in saida:
             try:
@@ -229,12 +231,14 @@ def criar_produto(
     estoque_atual: float = 0,
     estoque_minimo: float = 0,
     usuario_email: str = "",
+    localizacao: str = "",
 ) -> dict:
     """Cadastra o produto; o estoque inicial entra como movimentação no histórico."""
     cols = _validar_produto({
         "nome": nome, "categoria": categoria, "descricao": descricao, "unidade": unidade,
         "preco_custo": preco_custo, "preco_atacado": preco_atacado,
         "preco_revenda": preco_revenda, "estoque_minimo": estoque_minimo,
+        "localizacao": localizacao,
     })
     try:
         inicial = float(estoque_atual or 0)

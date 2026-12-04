@@ -4,6 +4,7 @@ from datetime import date, timedelta
 from typing import Any
 
 from db.connection import get_connection, query_df
+from services import auditoria
 from services.estoque import registrar_movimentacao
 from services.itens import normalizar_itens, proximo_numero, substituir_itens
 
@@ -60,8 +61,6 @@ def itens_ordem(ordem_id: str):
     )
 
 
-
-
 def criar_ordem(
     cliente_id: str,
     descricao: str,
@@ -103,6 +102,11 @@ def criar_ordem(
             )
             ordem_id, numero = cur.fetchone()
             substituir_itens(cur, "ordem_servico_itens", "ordem_id", ordem_id, normalizados)
+            auditoria.registrar(
+                cur, "ordem_servico", ordem_id, "Aberta", numero, None, "Aberta",
+                {"tipo_servico": tipo_servico, "valor_total": total, "pecas": len(normalizados)},
+                usuario_email,
+            )
             return {
                 "id": str(ordem_id),
                 "numero": numero,
@@ -118,6 +122,7 @@ def atualizar_ordem(
     valor_mao_obra: float = 0,
     pecas: list[dict[str, Any]] | None = None,
     observacoes: str = "",
+    usuario_email: str = "",
 ) -> dict:
     """Reescreve todos os dados de uma OS aberta ou em andamento (peças incluídas)."""
     if tipo_servico not in TIPOS_SERVICO:
@@ -132,7 +137,7 @@ def atualizar_ordem(
     with get_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT status, numero FROM ordens_servico WHERE id = %s FOR UPDATE",
+                "SELECT status, numero, valor_total FROM ordens_servico WHERE id = %s FOR UPDATE",
                 (ordem_id,),
             )
             row = cur.fetchone()
@@ -158,13 +163,20 @@ def atualizar_ordem(
                 ),
             )
             substituir_itens(cur, "ordem_servico_itens", "ordem_id", ordem_id, normalizados)
+            auditoria.registrar(
+                cur, "ordem_servico", ordem_id, "Editada", row[1], row[0], row[0],
+                {"valor_anterior": float(row[2]), "valor_novo": total, "pecas": len(normalizados)},
+                usuario_email,
+            )
             return {"id": str(ordem_id), "numero": row[1], "valor_total": total}
 
 
-def iniciar_ordem(ordem_id: str) -> None:
+def iniciar_ordem(ordem_id: str, usuario_email: str = "") -> None:
     with get_connection() as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT status FROM ordens_servico WHERE id = %s FOR UPDATE", (ordem_id,))
+            cur.execute(
+                "SELECT status, numero FROM ordens_servico WHERE id = %s FOR UPDATE", (ordem_id,)
+            )
             row = cur.fetchone()
             if not row:
                 raise ValueError("OS não encontrada")
@@ -173,6 +185,10 @@ def iniciar_ordem(ordem_id: str) -> None:
             cur.execute(
                 "UPDATE ordens_servico SET status = 'Em_andamento', updated_at = NOW() WHERE id = %s",
                 (ordem_id,),
+            )
+            auditoria.registrar(
+                cur, "ordem_servico", ordem_id, "Iniciada", row[1], "Aberta", "Em_andamento",
+                None, usuario_email,
             )
 
 
@@ -221,6 +237,10 @@ def finalizar_ordem(ordem_id: str, usuario_email: str = "", dias_vencimento: int
                 """,
                 (ordem_id,),
             )
+            auditoria.registrar(
+                cur, "ordem_servico", ordem_id, "Finalizada", numero, status, "Finalizada",
+                {"valor_total": float(valor_total), "pecas": len(itens)}, usuario_email,
+            )
 
             cr_id = None
             if float(valor_total) > 0:
@@ -228,16 +248,21 @@ def finalizar_ordem(ordem_id: str, usuario_email: str = "", dias_vencimento: int
                 cur.execute(
                     """
                     INSERT INTO contas_receber
-                        (cliente_id, ordem_id, descricao, valor, vencimento, status)
-                    VALUES (%s, %s, %s, %s, %s, 'Aberto')
+                        (cliente_id, ordem_id, descricao, valor, vencimento, status,
+                         categoria, usuario_email)
+                    VALUES (%s, %s, %s, %s, %s, 'Aberto', 'Serviço', %s)
                     RETURNING id
                     """,
                     (
                         cliente_id, ordem_id,
-                        f"Recebimento {numero}", valor_total, venc,
+                        f"Recebimento {numero}", valor_total, venc, usuario_email or None,
                     ),
                 )
                 cr_id = cur.fetchone()[0]
+                auditoria.registrar(
+                    cur, "conta_receber", cr_id, "Gerada", numero, None, "Aberto",
+                    {"valor": float(valor_total), "vencimento": venc}, usuario_email,
+                )
             return {
                 "ordem_id": str(ordem_id),
                 "numero": numero,
@@ -246,10 +271,12 @@ def finalizar_ordem(ordem_id: str, usuario_email: str = "", dias_vencimento: int
             }
 
 
-def cancelar_ordem(ordem_id: str) -> None:
+def cancelar_ordem(ordem_id: str, usuario_email: str = "", motivo: str = "") -> None:
     with get_connection() as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT status FROM ordens_servico WHERE id = %s FOR UPDATE", (ordem_id,))
+            cur.execute(
+                "SELECT status, numero FROM ordens_servico WHERE id = %s FOR UPDATE", (ordem_id,)
+            )
             row = cur.fetchone()
             if not row:
                 raise ValueError("OS não encontrada")
@@ -258,4 +285,8 @@ def cancelar_ordem(ordem_id: str) -> None:
             cur.execute(
                 "UPDATE ordens_servico SET status = 'Cancelada', updated_at = NOW() WHERE id = %s",
                 (ordem_id,),
+            )
+            auditoria.registrar(
+                cur, "ordem_servico", ordem_id, "Cancelada", row[1], row[0], "Cancelada",
+                {"motivo": motivo.strip()} if motivo.strip() else None, usuario_email,
             )

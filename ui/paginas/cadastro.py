@@ -346,7 +346,11 @@ def _dialog_novo_produto() -> None:
         nome = c1.text_input("Nome *")
         categoria = c2.selectbox("Categoria", _categorias_labels())
         unidade = c3.text_input("Unidade", value="UN")
-        descricao = st.text_input("Descrição")
+        c1, c2 = st.columns([2, 1])
+        descricao = c1.text_input("Descrição")
+        localizacao = c2.text_input(
+            "Localização", placeholder="Ex.: A-03", help="Prateleira, corredor ou depósito."
+        )
         c1, c2, c3 = st.columns(3)
         custo = c1.number_input("Preço de custo", min_value=0.0, step=0.01)
         atacado = c2.number_input("Preço atacado", min_value=0.0, step=0.01)
@@ -374,6 +378,7 @@ def _dialog_novo_produto() -> None:
                         estoque,
                         minimo,
                         usuario_email=current_email(),
+                        localizacao=localizacao,
                     )
                     try:
                         pf.salvar_foto(str(produto["id"]), foto)

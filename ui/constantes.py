@@ -4,6 +4,8 @@ from collections import Counter
 
 SITUACAO = ("Ativos", "Todos", "Inativos")
 STATUS_MOV = ("Todos", "Rascunho", "Confirmada", "Cancelada")
+# Na venda, o rascunho é o orçamento apresentado ao cliente.
+STATUS_VENDA = ("Todos", "Orçamento", "Confirmada", "Cancelada")
 STATUS_OS = ("Todos", "Aberta", "Em andamento", "Finalizada", "Cancelada")
 STATUS_FIN = ("Todos", "Aberto", "Pago", "Cancelado")
 
@@ -11,6 +13,12 @@ _SITUACAO = {"Ativos": "ativos", "Todos": "todos", "Inativos": "inativos"}
 _STATUS_MOV = {
     "Todos": "todos",
     "Rascunho": "Rascunho",
+    "Confirmada": "Confirmada",
+    "Cancelada": "Cancelada",
+}
+_STATUS_VENDA = {
+    "Todos": "todos",
+    "Orçamento": "Rascunho",
     "Confirmada": "Confirmada",
     "Cancelada": "Cancelada",
 }
@@ -68,6 +76,7 @@ _ORIGEM_LABEL = {
 }
 CODE_MAPS = {
     "status": _STATUS_LABEL,
+    "status_venda": {**_STATUS_LABEL, "Rascunho": "Orçamento"},
     "categoria": CATEGORIA_LABEL,
     "tipo_servico": TIPO_SERVICO_LABEL,
     "tipo_venda": TIPO_VENDA_LABEL,
@@ -114,7 +123,7 @@ COLS_VENDA = [
     ("numero", "Número", "text"),
     ("cliente", "Cliente", "text"),
     ("tipo_venda", "Tipo", "tipo_venda"),
-    ("status", "Status", "status"),
+    ("status", "Status", "status_venda"),
     ("data_venda", "Data", "date"),
     ("valor_total", "Total", "money"),
     ("observacoes", "Observações", "text"),
@@ -141,6 +150,7 @@ COLS_SALDO = [
     ("nome", "Produto", "text"),
     ("categoria", "Categoria", "categoria"),
     ("unidade", "Unidade", "text"),
+    ("localizacao", "Local", "text"),
     ("estoque_atual", "Estoque", "qty"),
     ("estoque_minimo", "Mínimo", "qty"),
     ("abaixo_minimo", "Abaixo do mínimo", "bool"),
@@ -166,22 +176,55 @@ COLS_HIST = [
 ]
 COLS_PAGAR = [
     ("descricao", "Descrição", "text"),
+    ("categoria", "Categoria", "text"),
     ("fornecedor", "Fornecedor", "text"),
     ("compra", "Compra", "text"),
     ("valor", "Valor", "money"),
     ("vencimento", "Vencimento", "date"),
+    ("vencida", "Vencida", "bool"),
     ("status", "Status", "status"),
     ("data_pagamento", "Pagamento", "date"),
 ]
 COLS_RECEBER = [
     ("descricao", "Descrição", "text"),
+    ("categoria", "Categoria", "text"),
     ("cliente", "Cliente", "text"),
     ("venda", "Venda", "text"),
     ("ordem_servico", "Ordem de serviço", "text"),
     ("valor", "Valor", "money"),
     ("vencimento", "Vencimento", "date"),
+    ("vencida", "Vencida", "bool"),
     ("status", "Status", "status"),
     ("data_recebimento", "Recebimento", "date"),
+]
+COLS_FLUXO = [
+    ("periodo", "Período", "date"),
+    ("entradas", "Entradas", "money"),
+    ("saidas", "Saídas", "money"),
+    ("saldo", "Saldo do período", "money"),
+    ("saldo_acumulado", "Saldo acumulado", "money"),
+    ("entradas_previstas", "A receber (aberto)", "money"),
+    ("saidas_previstas", "A pagar (aberto)", "money"),
+]
+COLS_CAIXA_CATEGORIA = [
+    ("tipo", "Movimento", "movimento"),
+    ("categoria", "Categoria", "text"),
+    ("valor", "Total", "money"),
+    ("lancamentos", "Lançamentos", "text"),
+]
+COLS_CAIXA_MOV = [
+    ("data", "Data", "date"),
+    ("tipo", "Movimento", "movimento"),
+    ("categoria", "Categoria", "text"),
+    ("descricao", "Descrição", "text"),
+    ("valor", "Valor", "money"),
+]
+COLS_EVENTOS = [
+    ("created_at", "Quando", "datetime"),
+    ("acao", "Ação", "text"),
+    ("status_novo", "Status", "status"),
+    ("detalhes_txt", "Detalhes", "text"),
+    ("usuario_email", "Usuário", "text"),
 ]
 COLS_ITEM = [
     ("produto", "Produto", "text"),
@@ -207,6 +250,10 @@ def situacao_codigo(label: str) -> str:
 
 def status_mov_codigo(label: str) -> str:
     return _STATUS_MOV[label]
+
+
+def status_venda_codigo(label: str) -> str:
+    return _STATUS_VENDA[label]
 
 
 def status_os_codigo(label: str) -> str:

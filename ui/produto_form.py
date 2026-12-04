@@ -55,7 +55,12 @@ def dialog_editar_produto(pid: str) -> None:
             "Categoria", labels, index=labels.index(atual) if atual in labels else 0
         )
         uni = c3.text_input("Unidade", value=fmt.texto(row.get("unidade")) or "UN")
-        desc = st.text_input("Descrição", value=fmt.texto(row.get("descricao")))
+        c1, c2 = st.columns([2, 1])
+        desc = c1.text_input("Descrição", value=fmt.texto(row.get("descricao")))
+        loc = c2.text_input(
+            "Localização", value=fmt.texto(row.get("localizacao")), placeholder="Ex.: A-03",
+            help="Prateleira, corredor ou depósito.",
+        )
 
         c1, c2, c3 = st.columns(3)
         pc = c1.number_input(
@@ -115,6 +120,7 @@ def dialog_editar_produto(pid: str) -> None:
             categoria=const.codigo_de(cat, const.CATEGORIA_LABEL),
             descricao=desc.strip() or None,
             unidade=uni.strip() or "UN",
+            localizacao=loc,
             preco_custo=pc,
             preco_atacado=pa,
             preco_revenda=pr,

@@ -4,7 +4,7 @@ from datetime import date
 
 import streamlit as st
 
-from services import cadastro, storage, vendas
+from services import cadastro, comprovante, storage, vendas
 from ui import componentes as comp, constantes as const, formatacao as fmt
 from ui.auth import current_email
 
@@ -14,33 +14,44 @@ def render() -> None:
 
     top_l, top_r = st.columns([3, 1], vertical_alignment="bottom")
     with top_l:
-        filtro = st.selectbox("Status", const.STATUS_MOV, key="vd_status_f")
+        filtro = st.selectbox("Status", const.STATUS_VENDA, key="vd_status_f")
     with top_r:
-        if st.button("Nova venda", type="primary", use_container_width=True, key="btn_nova_venda"):
+        if st.button("Novo orçamento", type="primary", use_container_width=True, key="btn_nova_venda"):
             st.session_state.pop("vd_tipo_anterior", None)
             _dialog_nova_venda()
 
-    codigo = const.status_mov_codigo(filtro)
+    codigo = const.status_venda_codigo(filtro)
     df = vendas.listar_vendas(None if codigo == "todos" else codigo)
     if df.empty:
-        comp.empty_state("Nenhuma venda", "Clique em Nova venda para registrar.")
+        comp.empty_state("Nenhuma venda", "Clique em Novo orçamento para começar uma venda.")
         return
 
     row = comp.select_row(df, const.COLS_VENDA, key=f"vd_table_{filtro}")
     if row is None:
-        st.caption("Selecione uma venda para ver os itens, editar ou confirmar o rascunho.")
+        st.caption("Selecione uma venda para ver os itens, editar ou confirmar o orçamento.")
         return
 
     st.caption(f"{row['numero']} · {row['cliente']} · {fmt.texto(row['tipo_venda'])}")
     itens = vendas.itens_venda(str(row["id"]))
     comp.show_frame(itens, const.COLS_ITEM)
+    comp.historico_documento("venda", str(row["id"]))
 
-    if fmt.codigo(row["status"]) != "Rascunho":
+    status = fmt.codigo(row["status"])
+    if status == "Confirmada":
+        try:
+            nome, conteudo = comprovante.comprovante_venda(str(row["id"]))
+            st.download_button(
+                "Baixar comprovante", conteudo, file_name=nome, mime="text/html",
+                key="vd_comprovante", help="Abra o arquivo no navegador para imprimir ou salvar em PDF.",
+            )
+        except Exception as e:
+            comp.erro(e)
+    if status != "Rascunho":
         st.caption(f"Venda {fmt.legenda(row['status'], 'status').lower()}.")
         return
 
     c1, c2, c3, _ = st.columns([1, 1, 1, 1])
-    if c1.button("Editar venda", key="vd_edit", use_container_width=True):
+    if c1.button("Editar orçamento", key="vd_edit", use_container_width=True):
         st.session_state.venda_edit_itens = comp.itens_para_estado(itens)
         st.session_state.pop("vd_tipo_anterior", None)
         _dialog_editar_venda(row)
@@ -53,20 +64,22 @@ def render() -> None:
             )
         except Exception as e:
             comp.erro(e)
-    if c3.button("Cancelar rascunho", key="vd_cancel", use_container_width=True):
-        try:
-            vendas.cancelar_venda(str(row["id"]))
-            comp.sucesso_e_recarregar("Venda cancelada.", "aviso")
-        except Exception as e:
-            comp.erro(e)
+    if c3.button("Cancelar orçamento", key="vd_cancel", use_container_width=True):
+        venda_id = str(row["id"])
+        comp.dialog_cancelar(
+            f"Orçamento {row['numero']} · {row['cliente']}",
+            lambda motivo: vendas.cancelar_venda(venda_id, current_email(), motivo),
+            "Orçamento cancelado.",
+            motivo_obrigatorio=False,
+        )
 
 
-@st.dialog("Nova venda", width="large")
+@st.dialog("Novo orçamento", width="large")
 def _dialog_nova_venda() -> None:
     _form_venda(None)
 
 
-@st.dialog("Editar venda", width="large")
+@st.dialog("Editar orçamento", width="large")
 def _dialog_editar_venda(venda) -> None:
     _form_venda(venda)
 
@@ -101,7 +114,7 @@ def _form_venda(venda) -> None:
     st.session_state.setdefault(state_key, [])
 
     if editando:
-        st.caption(f"Venda {venda['numero']}")
+        st.caption(f"Orçamento {venda['numero']}")
     cliente = st.selectbox(
         "Cliente",
         list(cli_map.keys()),
@@ -154,7 +167,7 @@ def _form_venda(venda) -> None:
     if col_a.button("Limpar itens", disabled=not itens, key=f"{kp}_clear"):
         st.session_state[state_key] = []
         st.rerun(scope="fragment")
-    salvar_label = "Salvar alterações" if editando else "Salvar rascunho"
+    salvar_label = "Salvar alterações" if editando else "Salvar orçamento"
     if col_b.button(salvar_label, type="primary", disabled=not itens, key=f"{kp}_save"):
         try:
             if editando:
@@ -165,6 +178,7 @@ def _form_venda(venda) -> None:
                     tipo_venda=tipo_venda,
                     data_venda=data_v,
                     observacoes=obs,
+                    usuario_email=current_email(),
                 )
             else:
                 result = vendas.criar_venda(
@@ -177,8 +191,8 @@ def _form_venda(venda) -> None:
                 )
             st.session_state[state_key] = []
             comp.sucesso_e_recarregar(
-                f"Venda {result['numero']} atualizada." if editando
-                else f"Venda {result['numero']} salva como rascunho."
+                f"Orçamento {result['numero']} atualizado." if editando
+                else f"Orçamento {result['numero']} salvo. Confirme a venda quando o cliente aprovar."
             )
         except Exception as e:
             comp.erro(e)

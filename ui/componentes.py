@@ -11,8 +11,9 @@ import streamlit as st
 import streamlit.components.v1 as components
 from psycopg2 import errors as pg_errors
 
-from ui.constantes import NAV_PAGES, mapa_rotulos
-from ui.formatacao import format_brl, format_qty, present, rotulo_produto
+from services import auditoria
+from ui.constantes import COLS_EVENTOS, NAV_PAGES, mapa_rotulos
+from ui.formatacao import format_brl, format_date, format_qty, present, rotulo_produto
 
 log = logging.getLogger("selaria")
 
@@ -253,6 +254,79 @@ def itens_para_estado(df: pd.DataFrame) -> list[dict]:
         }
         for _, r in df.iterrows()
     ]
+
+
+_ROTULOS_DETALHE = {
+    "valor_total": "Total",
+    "valor_anterior": "Valor anterior",
+    "valor_novo": "Valor novo",
+    "valor": "Valor",
+    "itens": "Itens",
+    "pecas": "Peças",
+    "tipo_venda": "Tipo",
+    "tipo_servico": "Serviço",
+    "vencimento": "Vencimento",
+    "data": "Data",
+    "dias_atraso": "Dias de atraso",
+    "motivo": "Motivo",
+    "categoria": "Categoria",
+    "descricao": "Descrição",
+}
+
+
+def _valor_detalhe(chave: str, valor) -> str:
+    if isinstance(valor, dict) and set(valor) == {"de", "para"}:
+        return f"{_valor_detalhe(chave, valor['de'])} → {_valor_detalhe(chave, valor['para'])}"
+    if chave.startswith("valor"):
+        return format_brl(valor)
+    if chave in ("vencimento", "data"):
+        return format_date(valor)
+    return str(valor)
+
+
+def detalhes_txt(detalhes) -> str:
+    if not isinstance(detalhes, dict) or not detalhes:
+        return ""
+    return " · ".join(
+        f"{_ROTULOS_DETALHE.get(k, k)}: {_valor_detalhe(k, v)}" for k, v in detalhes.items()
+    )
+
+
+def historico_documento(entidade: str, entidade_id: str) -> None:
+    """Linha do tempo do documento: cada mudança de estado, quem fez e quando."""
+    with st.expander("Histórico do documento"):
+        df = auditoria.listar(entidade, str(entidade_id))
+        if df.empty:
+            st.caption("Nenhum evento registrado para este documento.")
+            return
+        df = df.copy()
+        df["detalhes_txt"] = df["detalhes"].map(detalhes_txt)
+        show_frame(df, COLS_EVENTOS)
+
+
+@st.dialog("Cancelar")
+def dialog_cancelar(
+    descricao: str, acao: Callable[[str], None], msg_ok: str, motivo_obrigatorio: bool = True
+) -> None:
+    """Pede o motivo, executa `acao(motivo)` e recarrega. O motivo vai para o histórico."""
+    st.write(descricao)
+    with st.form("form_cancelar"):
+        rotulo = "Motivo do cancelamento" + (" *" if motivo_obrigatorio else "")
+        motivo = st.text_area(rotulo, max_chars=300)
+        c1, c2 = st.columns(2)
+        ok = c1.form_submit_button("Confirmar cancelamento", type="primary", use_container_width=True)
+        voltar = c2.form_submit_button("Voltar", use_container_width=True)
+    if voltar:
+        st.rerun()
+    if ok:
+        if motivo_obrigatorio and not motivo.strip():
+            erro("Informe o motivo do cancelamento.")
+            return
+        try:
+            acao(motivo.strip())
+            sucesso_e_recarregar(msg_ok, "aviso")
+        except Exception as e:
+            erro(e)
 
 
 def como_data(value) -> date:

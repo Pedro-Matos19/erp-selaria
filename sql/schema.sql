@@ -99,6 +99,7 @@ CREATE TABLE IF NOT EXISTS produtos (
     categoria       categoria_produto NOT NULL,
     descricao       TEXT,
     unidade         TEXT NOT NULL DEFAULT 'UN',
+    localizacao     TEXT,
     foto_path       TEXT,
     preco_custo     NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (preco_custo >= 0),
     preco_atacado   NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (preco_atacado >= 0),
@@ -204,15 +205,25 @@ CREATE TABLE IF NOT EXISTS contas_pagar (
     fornecedor_id   UUID REFERENCES fornecedores(id),
     compra_id       UUID REFERENCES compras(id),
     descricao       TEXT NOT NULL,
+    categoria       TEXT NOT NULL DEFAULT 'Outras despesas',
     valor           NUMERIC(12,2) NOT NULL CHECK (valor >= 0),
     vencimento      DATE NOT NULL,
     status          status_financeiro NOT NULL DEFAULT 'Aberto',
     data_pagamento  DATE,
+    usuario_email   TEXT,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CHECK (
         (status = 'Pago' AND data_pagamento IS NOT NULL)
         OR (status <> 'Pago')
+    ),
+    CONSTRAINT contas_pagar_categoria_check CHECK (categoria IN (
+        'Compra de mercadoria', 'Aluguel', 'Energia e água', 'Salários', 'Impostos',
+        'Manutenção', 'Frete', 'Marketing', 'Outras despesas'
+    )),
+    -- Compra de mercadoria só nasce de uma compra confirmada (e vice-versa)
+    CONSTRAINT contas_pagar_origem_check CHECK (
+        (compra_id IS NULL) = (categoria <> 'Compra de mercadoria')
     )
 );
 
@@ -222,16 +233,43 @@ CREATE TABLE IF NOT EXISTS contas_receber (
     venda_id        UUID REFERENCES vendas(id),
     ordem_id        UUID REFERENCES ordens_servico(id),
     descricao       TEXT NOT NULL,
+    categoria       TEXT NOT NULL DEFAULT 'Outras receitas',
     valor           NUMERIC(12,2) NOT NULL CHECK (valor >= 0),
     vencimento      DATE NOT NULL,
     status          status_financeiro NOT NULL DEFAULT 'Aberto',
     data_recebimento DATE,
+    usuario_email   TEXT,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CHECK (
         (status = 'Pago' AND data_recebimento IS NOT NULL)
         OR (status <> 'Pago')
+    ),
+    CONSTRAINT contas_receber_categoria_check CHECK (categoria IN (
+        'Venda', 'Serviço', 'Rendimentos', 'Outras receitas'
+    )),
+    -- Venda e Serviço só nascem de venda confirmada / OS finalizada
+    CONSTRAINT contas_receber_origem_check CHECK (
+        NOT (venda_id IS NOT NULL AND ordem_id IS NOT NULL)
+        AND (venda_id IS NULL) = (categoria <> 'Venda')
+        AND (ordem_id IS NULL) = (categoria <> 'Serviço')
     )
+);
+
+-- Histórico de eventos: cada mudança de estado dos documentos, quem fez e quando
+CREATE TABLE IF NOT EXISTS historico_eventos (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    entidade        TEXT NOT NULL CHECK (entidade IN (
+                        'compra', 'venda', 'ordem_servico', 'conta_pagar', 'conta_receber'
+                    )),
+    entidade_id     UUID NOT NULL,
+    referencia      TEXT,
+    acao            TEXT NOT NULL,
+    status_anterior TEXT,
+    status_novo     TEXT,
+    detalhes        JSONB,
+    usuario_email   TEXT,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS idx_compras_fornecedor ON compras(fornecedor_id);
@@ -260,6 +298,19 @@ CREATE INDEX IF NOT EXISTS idx_cr_venc ON contas_receber(vencimento);
 CREATE INDEX IF NOT EXISTS idx_cr_cliente ON contas_receber(cliente_id);
 CREATE INDEX IF NOT EXISTS idx_cr_venda ON contas_receber(venda_id);
 CREATE INDEX IF NOT EXISTS idx_cr_ordem ON contas_receber(ordem_id);
+CREATE INDEX IF NOT EXISTS idx_cp_pagamento ON contas_pagar(data_pagamento);
+CREATE INDEX IF NOT EXISTS idx_cr_recebimento ON contas_receber(data_recebimento);
+
+-- No máximo uma conta por documento de origem
+CREATE UNIQUE INDEX IF NOT EXISTS contas_pagar_compra_unica
+    ON contas_pagar (compra_id) WHERE compra_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS contas_receber_venda_unica
+    ON contas_receber (venda_id) WHERE venda_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS contas_receber_ordem_unica
+    ON contas_receber (ordem_id) WHERE ordem_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_hist_entidade ON historico_eventos(entidade, entidade_id);
+CREATE INDEX IF NOT EXISTS idx_hist_created ON historico_eventos(created_at);
 
 -- CPF/CNPJ único (comparando só letras e dígitos). Ver migracoes/003_documento_unico.sql.
 CREATE UNIQUE INDEX IF NOT EXISTS clientes_documento_unico
@@ -268,6 +319,50 @@ CREATE UNIQUE INDEX IF NOT EXISTS clientes_documento_unico
 CREATE UNIQUE INDEX IF NOT EXISTS fornecedores_documento_unico
     ON fornecedores ((regexp_replace(upper(documento), '[^0-9A-Z]', '', 'g')))
     WHERE documento IS NOT NULL AND regexp_replace(upper(documento), '[^0-9A-Z]', '', 'g') <> '';
+
+-- Histórico e movimentações de estoque não podem ser alterados nem apagados
+CREATE OR REPLACE FUNCTION bloquear_alteracao_historico() RETURNS trigger
+LANGUAGE plpgsql SET search_path = '' AS $$
+BEGIN
+    RAISE EXCEPTION 'Registros de % são imutáveis', TG_TABLE_NAME;
+END $$;
+
+DROP TRIGGER IF EXISTS historico_eventos_imutavel ON historico_eventos;
+CREATE TRIGGER historico_eventos_imutavel
+    BEFORE UPDATE OR DELETE ON historico_eventos
+    FOR EACH ROW EXECUTE FUNCTION bloquear_alteracao_historico();
+
+DROP TRIGGER IF EXISTS estoque_movimentacoes_imutavel ON estoque_movimentacoes;
+CREATE TRIGGER estoque_movimentacoes_imutavel
+    BEFORE UPDATE OR DELETE ON estoque_movimentacoes
+    FOR EACH ROW EXECUTE FUNCTION bloquear_alteracao_historico();
+
+-- Fluxo de caixa realizado (base do Financeiro e da 2ª VA)
+CREATE OR REPLACE VIEW vw_fluxo_caixa WITH (security_invoker = on) AS
+SELECT cr.data_recebimento AS data, 'Entrada'::TEXT AS tipo, cr.categoria, cr.valor,
+       cr.descricao, 'conta_receber'::TEXT AS origem, cr.id AS conta_id
+FROM contas_receber cr WHERE cr.status = 'Pago'
+UNION ALL
+SELECT cp.data_pagamento, 'Saida'::TEXT, cp.categoria, cp.valor,
+       cp.descricao, 'conta_pagar'::TEXT, cp.id
+FROM contas_pagar cp WHERE cp.status = 'Pago';
+
+-- RLS sem políticas: a API pública do Supabase não acessa nada; o app conecta
+-- como dono das tabelas (postgres) e não é afetado.
+ALTER TABLE usuarios               ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clientes               ENABLE ROW LEVEL SECURITY;
+ALTER TABLE fornecedores           ENABLE ROW LEVEL SECURITY;
+ALTER TABLE produtos               ENABLE ROW LEVEL SECURITY;
+ALTER TABLE compras                ENABLE ROW LEVEL SECURITY;
+ALTER TABLE compra_itens           ENABLE ROW LEVEL SECURITY;
+ALTER TABLE vendas                 ENABLE ROW LEVEL SECURITY;
+ALTER TABLE venda_itens            ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ordens_servico         ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ordem_servico_itens    ENABLE ROW LEVEL SECURITY;
+ALTER TABLE estoque_movimentacoes  ENABLE ROW LEVEL SECURITY;
+ALTER TABLE contas_pagar           ENABLE ROW LEVEL SECURITY;
+ALTER TABLE contas_receber         ENABLE ROW LEVEL SECURITY;
+ALTER TABLE historico_eventos      ENABLE ROW LEVEL SECURITY;
 
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 VALUES ('product_imgs', 'product_imgs', TRUE, 5242880, ARRAY['image/webp', 'image/jpeg', 'image/png'])

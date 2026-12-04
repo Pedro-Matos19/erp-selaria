@@ -33,6 +33,7 @@ def render() -> None:
     st.caption(f"{row['numero']} · {row['fornecedor']}")
     itens = compras.itens_compra(str(row["id"]))
     comp.show_frame(itens, const.COLS_ITEM)
+    comp.historico_documento("compra", str(row["id"]))
 
     if fmt.codigo(row["status"]) != "Rascunho":
         st.caption(f"Compra {fmt.legenda(row['status'], 'status').lower()}.")
@@ -52,11 +53,13 @@ def render() -> None:
         except Exception as e:
             comp.erro(e)
     if c3.button("Cancelar rascunho", key="cp_cancel", use_container_width=True):
-        try:
-            compras.cancelar_compra(str(row["id"]))
-            comp.sucesso_e_recarregar("Compra cancelada.", "aviso")
-        except Exception as e:
-            comp.erro(e)
+        compra_id = str(row["id"])
+        comp.dialog_cancelar(
+            f"Compra {row['numero']} · {row['fornecedor']}",
+            lambda motivo: compras.cancelar_compra(compra_id, current_email(), motivo),
+            "Compra cancelada.",
+            motivo_obrigatorio=False,
+        )
 
 
 @st.dialog("Nova compra", width="large")
@@ -129,6 +132,7 @@ def _form_compra(compra) -> None:
                     itens=itens,
                     data_compra=data_c,
                     observacoes=obs,
+                    usuario_email=current_email(),
                 )
             else:
                 result = compras.criar_compra(

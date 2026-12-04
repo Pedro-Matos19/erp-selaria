@@ -4,6 +4,7 @@ from datetime import date, timedelta
 from typing import Any
 
 from db.connection import get_connection, query_df
+from services import auditoria
 from services.estoque import registrar_movimentacao
 from services.itens import normalizar_itens, proximo_numero, substituir_itens
 
@@ -59,8 +60,6 @@ def itens_compra(compra_id: str):
     )
 
 
-
-
 def criar_compra(
     fornecedor_id: str,
     itens: list[dict[str, Any]],
@@ -93,6 +92,10 @@ def criar_compra(
             )
             compra_id, numero = cur.fetchone()
             substituir_itens(cur, "compra_itens", "compra_id", compra_id, normalizados)
+            auditoria.registrar(
+                cur, "compra", compra_id, "Criada", numero, None, "Rascunho",
+                {"valor_total": total, "itens": len(normalizados)}, usuario_email,
+            )
             return {"id": str(compra_id), "numero": numero, "valor_total": total}
 
 
@@ -102,6 +105,7 @@ def atualizar_compra(
     itens: list[dict[str, Any]],
     data_compra: date | None = None,
     observacoes: str = "",
+    usuario_email: str = "",
 ) -> dict:
     """Reescreve fornecedor, data, observações e itens de uma compra em rascunho."""
     if not itens:
@@ -111,7 +115,8 @@ def atualizar_compra(
     with get_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT status, numero FROM compras WHERE id = %s FOR UPDATE", (compra_id,)
+                "SELECT status, numero, valor_total FROM compras WHERE id = %s FOR UPDATE",
+                (compra_id,),
             )
             row = cur.fetchone()
             if not row:
@@ -133,6 +138,11 @@ def atualizar_compra(
                 ),
             )
             substituir_itens(cur, "compra_itens", "compra_id", compra_id, normalizados)
+            auditoria.registrar(
+                cur, "compra", compra_id, "Editada", row[1], "Rascunho", "Rascunho",
+                {"valor_anterior": float(row[2]), "valor_novo": total, "itens": len(normalizados)},
+                usuario_email,
+            )
             return {"id": str(compra_id), "numero": row[1], "valor_total": total}
 
 
@@ -182,6 +192,10 @@ def confirmar_compra(compra_id: str, usuario_email: str = "", dias_vencimento: i
                 "UPDATE compras SET status = 'Confirmada', updated_at = NOW() WHERE id = %s",
                 (compra_id,),
             )
+            auditoria.registrar(
+                cur, "compra", compra_id, "Confirmada", numero, "Rascunho", "Confirmada",
+                {"valor_total": float(valor_total), "itens": len(itens)}, usuario_email,
+            )
 
             cp_id = None
             if float(valor_total) > 0:
@@ -189,16 +203,21 @@ def confirmar_compra(compra_id: str, usuario_email: str = "", dias_vencimento: i
                 cur.execute(
                     """
                     INSERT INTO contas_pagar
-                        (fornecedor_id, compra_id, descricao, valor, vencimento, status)
-                    VALUES (%s, %s, %s, %s, %s, 'Aberto')
+                        (fornecedor_id, compra_id, descricao, valor, vencimento, status,
+                         categoria, usuario_email)
+                    VALUES (%s, %s, %s, %s, %s, 'Aberto', 'Compra de mercadoria', %s)
                     RETURNING id
                     """,
                     (
                         fornecedor_id, compra_id,
-                        f"Pagamento compra {numero}", valor_total, venc,
+                        f"Pagamento compra {numero}", valor_total, venc, usuario_email or None,
                     ),
                 )
                 cp_id = cur.fetchone()[0]
+                auditoria.registrar(
+                    cur, "conta_pagar", cp_id, "Gerada", f"Compra {numero}", None, "Aberto",
+                    {"valor": float(valor_total), "vencimento": venc}, usuario_email,
+                )
             return {
                 "compra_id": str(compra_id),
                 "numero": numero,
@@ -207,10 +226,12 @@ def confirmar_compra(compra_id: str, usuario_email: str = "", dias_vencimento: i
             }
 
 
-def cancelar_compra(compra_id: str) -> None:
+def cancelar_compra(compra_id: str, usuario_email: str = "", motivo: str = "") -> None:
     with get_connection() as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT status FROM compras WHERE id = %s FOR UPDATE", (compra_id,))
+            cur.execute(
+                "SELECT status, numero FROM compras WHERE id = %s FOR UPDATE", (compra_id,)
+            )
             row = cur.fetchone()
             if not row:
                 raise ValueError("Compra não encontrada")
@@ -219,4 +240,8 @@ def cancelar_compra(compra_id: str) -> None:
             cur.execute(
                 "UPDATE compras SET status = 'Cancelada', updated_at = NOW() WHERE id = %s",
                 (compra_id,),
+            )
+            auditoria.registrar(
+                cur, "compra", compra_id, "Cancelada", row[1], "Rascunho", "Cancelada",
+                {"motivo": motivo.strip()} if motivo.strip() else None, usuario_email,
             )
