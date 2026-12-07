@@ -6,6 +6,8 @@ Integra cadastro, compras, vendas, estoque, ordens de serviço e financeiro em P
 
 **Stack:** Python · Streamlit · PostgreSQL (Supabase) · Auth Google · Streamlit Community Cloud · GitHub
 
+**App publicado:** https://erp-selaria.streamlit.app
+
 Documentação técnica: [`docs/DOCUMENTACAO_1VA.md`](docs/DOCUMENTACAO_1VA.md)
 
 ---
@@ -14,7 +16,7 @@ Documentação técnica: [`docs/DOCUMENTACAO_1VA.md`](docs/DOCUMENTACAO_1VA.md)
 
 | Módulo | Função |
 |---|---|
-| Cadastro | Clientes, fornecedores e produtos (com localização no estoque) |
+| Cadastro | Clientes, fornecedores e produtos (localização no estoque e foto no Supabase Storage) |
 | Compras | Pedido → confirmação na chegada → entrada de estoque + conta a pagar |
 | Vendas | Orçamento → venda → saída de estoque + conta a receber + comprovante |
 | Estoque | Saldos, mínimo, histórico imutável e ajustes com motivo |
@@ -37,8 +39,9 @@ Toda mudança de estado fica registrada em `historico_eventos` (quem, quando, de
 ## 1. Criar o banco no Supabase
 
 1. Crie um projeto em [supabase.com](https://supabase.com) e anote a senha do banco.
-2. Em **Project Settings → Database → Connection string → URI**, copie a URL  
-   (`postgresql://…@…supabase.com:5432/postgres` ou pooler na porta `6543`).
+2. Em **Project Settings → Database → Connection string**, copie a URI.
+   - Na sua máquina: conexão direta, `postgresql://…@db.<ref>.supabase.co:5432/postgres`.
+   - No Streamlit Cloud: **Session pooler**, `postgresql://…@….pooler.supabase.com:5432/postgres`.
 3. No **SQL Editor**, execute nesta ordem:
    - `sql/schema.sql` (estrutura completa, inclusive RLS)
    - `sql/seed.sql` (clientes, fornecedores e produtos)
@@ -79,15 +82,15 @@ Para testar localmente sem login Google, adicione `MODO_DESENVOLVIMENTO = true` 
 2. **APIs & Services → Credentials → Create OAuth client ID** (tipo *Web application*).
 3. Authorized redirect URIs:
    - Local: `http://localhost:8501/oauth2callback`
-   - Cloud: `https://SEU-APP.streamlit.app/oauth2callback`
+   - Cloud: `https://erp-selaria.streamlit.app/oauth2callback`
 4. Preencha no `secrets.toml` (local) e nos **Secrets** do Streamlit Cloud:
 
 ```toml
 [acesso]
-emails = ["seu-email@gmail.com", "email-do-professor@ufape.edu.br"]  # ou "@ufape.edu.br"
+emails = ["seu-email@gmail.com"]
 
 [auth]
-redirect_uri = "https://SEU-APP.streamlit.app/oauth2callback"
+redirect_uri = "https://erp-selaria.streamlit.app/oauth2callback"
 cookie_secret = "um-segredo-longo-aleatorio"
 client_id = ".....apps.googleusercontent.com"
 client_secret = "...."
@@ -122,9 +125,9 @@ git push -u origin main
 2. **New app** → repositório `erp-selaria`, branch `main`, arquivo `app.py`.
 3. Em **Advanced settings → Python version**, escolha 3.12.
 4. Em **Advanced settings → Secrets**, cole `DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `[acesso]` e `[auth]`.
-   - Use a connection string **Session pooler** do Supabase (`…pooler.supabase.com`). A conexão direta `db.<ref>.supabase.co` é só IPv6 e não funciona no Streamlit Cloud.
-   - Em `[auth]`, `redirect_uri` deve ser `https://SEU-APP.streamlit.app/oauth2callback`, e essa mesma URL precisa estar cadastrada no Google Cloud.
-5. Deploy. A URL será algo como `https://erp-selaria-xxxx.streamlit.app`.
+   - Use a connection string **Session pooler** do Supabase (`…pooler.supabase.com:5432`). A conexão direta `db.<ref>.supabase.co` é só IPv6 e não funciona no Streamlit Cloud.
+   - Em `[auth]`, `redirect_uri` deve ser `https://erp-selaria.streamlit.app/oauth2callback`, e essa mesma URL precisa estar cadastrada no Google Cloud.
+5. O app publicado está em https://erp-selaria.streamlit.app.
 
 ---
 

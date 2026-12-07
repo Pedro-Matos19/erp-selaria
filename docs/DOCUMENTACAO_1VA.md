@@ -4,6 +4,7 @@
 **Disciplina:** Sistemas de Informação e Tecnologias  
 **Instituição:** UFAPE — Bacharelado em Ciência da Computação  
 **Período:** 2026.2  
+**Aplicação publicada:** https://erp-selaria.streamlit.app
 
 ---
 
@@ -43,7 +44,7 @@ Desenvolver um ERP simplificado que:
 
 | Módulo | Papel | Integrações |
 |---|---|---|
-| **Cadastro** | Clientes, fornecedores e produtos (categorias: Espora, Sela, Conjunto, Forro, Ferragem, Loro, Luva, Cabeçada). Valida CPF/CNPJ, telefone, e-mail e CEP; documento único. Remoção por inativação. | Base de todos os demais |
+| **Cadastro** | Clientes, fornecedores e produtos (categorias: Espora, Sela, Conjunto, Forro, Ferragem, Loro, Luva, Cabeçada). Foto do produto no Supabase Storage (`foto_path`). Valida CPF/CNPJ, telefone, e-mail e CEP; documento único. Remoção por inativação. | Base de todos os demais |
 | **Compras** | Pedido ao fornecedor (`Rascunho`) confirmado na chegada da mercadoria | Entrada no estoque, atualização do custo, conta a pagar |
 | **Vendas** | Orçamento (`Rascunho`) → venda `Confirmada` ou `Cancelada`; preço por tabela de atacado ou revenda; comprovante | Saída do estoque, conta a receber |
 | **Estoque** | Saldos, localização física, estoque mínimo, histórico imutável de movimentações e ajuste de inventário com motivo | Recebe movimentos de compras, vendas, OS e ajustes |
@@ -102,6 +103,7 @@ erDiagram
         uuid id PK
         text nome
         enum categoria
+        text foto_path "arquivo no Storage"
         text localizacao
         numeric preco_custo
         numeric preco_atacado
@@ -200,7 +202,7 @@ Os itens (`compra_itens`, `venda_itens`, `ordem_servico_itens`) guardam produto,
 
 | Entidade | Função |
 |---|---|
-| `clientes`, `fornecedores`, `produtos` | Cadastros mestres (inativação via `ativo`) |
+| `clientes`, `fornecedores`, `produtos` | Cadastros mestres (inativação via `ativo`). O produto guarda localização e `foto_path` |
 | `compras` / `compra_itens` | Pedidos de compra e itens |
 | `vendas` / `venda_itens` | Orçamentos e vendas, com itens |
 | `ordens_servico` / `ordem_servico_itens` | Serviços da oficina e peças consumidas |
@@ -261,7 +263,7 @@ Compras e vendas só podem ser canceladas em rascunho, ou seja, antes de afetar 
 | As categorias `Compra de mercadoria`, `Venda` e `Serviço` só nascem dos documentos de origem (CHECK) | Uma despesa de mercadoria sem entrada no estoque deixaria os módulos incoerentes |
 | O valor de conta vinculada a um documento não pode ser editado; vencimento e descrição podem | O valor segue o documento de origem |
 | Baixa não aceita data futura; cancelamento de conta exige motivo | Coerência temporal e auditoria |
-| Venda de atacado usa a tabela de preço de atacado com prazo maior | Prática comercial com revendedores |
+| Venda de atacado usa a tabela de preço de atacado. Na tela, a conta a receber da venda vence em 15 dias, no atacado e na revenda | Preço de revenda para o balcão e preço de atacado para quem revende. O prazo da tela é o mesmo nos dois casos |
 | Confirmar compra atualiza `preco_custo` | Reflete o último custo de aquisição (base de margem na 2ª VA) |
 | CPF/CNPJ válido e único por cadastro | Evita clientes e fornecedores duplicados |
 | Inativação em vez de exclusão física | Mantém o vínculo com documentos passados |
@@ -281,7 +283,7 @@ Compras e vendas só podem ser canceladas em rascunho, ou seja, antes de afetar 
 
 ## 7. Dados para a 2ª VA
 
-- `scripts/gerar_historico.py` simula 12 meses de operação aplicando as mesmas regras do ERP: compras semanais de reposição, vendas de varejo e atacado com sazonalidade de vaquejada, ordens de serviço, despesas fixas (aluguel, folha, energia, impostos sobre o faturamento, frete, manutenção, marketing) e baixas com atraso, que é maior entre os revendedores.
+- `scripts/gerar_historico.py` simula 12 meses de operação com as regras do ERP: compras semanais de reposição, vendas de varejo e atacado com sazonalidade de vaquejada, ordens de serviço, despesas fixas (aluguel, folha, energia, impostos sobre o faturamento, frete, manutenção, marketing) e baixas com atraso, que é maior entre os revendedores. Nesse histórico, a conta da venda de atacado vence em 30 dias e a de revenda em 15. Na tela, as duas vencem em 15 dias.
 - Resultado no banco: cerca de 700 vendas, 140 OS, 120 compras, 1.400 movimentações de estoque, 1.100 contas e 4.200 eventos, sem nenhuma divergência entre saldo e histórico.
 - Toda tabela operacional tem data de negócio (`data_venda`, `vencimento`, `data_pagamento`…) e `created_at`, o que permite agregar por dia, semana ou mês. A view `vw_fluxo_caixa` já consolida o realizado.
 
@@ -300,6 +302,7 @@ erp-selaria/
     compras.py, vendas.py, operacional.py, estoque.py, financeiro.py, cadastro.py
     auditoria.py         # Histórico de eventos
     comprovante.py       # Comprovantes de venda e OS
+    storage.py           # Fotos de produto no Supabase Storage
   db/connection.py       # Conexão psycopg2 por operação (commit/rollback)
   sql/                   # schema.sql, seed.sql, reset.sql, migracoes/
   scripts/               # Gerador de histórico, keep-alive, envio de fotos
